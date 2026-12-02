@@ -38,9 +38,18 @@ Expect `Report checks: FAIL` and exit code 1. The `target` check still passes be
 
 The talk also uses one published AgentCore dataset version made from the
 original investigation trace. The dataset version contains the alarm input,
-the reviewed prose response, typed recommendation, and source metadata. It does not rerun the
-investigating agent. The public example downloads that case and scores the
-original report with AgentCore's built-in `Builtin.Correctness` evaluator.
+the reviewed prose response, primary typed recommendation, and source
+metadata. It does not rerun the investigating agent. The public example
+downloads that case and scores the original report with AgentCore's built-in
+`Builtin.Correctness` evaluator.
+
+For an access-denied Inventory case, the current reviewed action is the
+primary object `{"action":"Restore inventory access","target":"inventory"}`.
+Older published cases may include `value` and `unit` annotations; they remain
+accepted, but the comparator checks the action and target, accepts any
+selected Inventory version, and keeps that selected version in the raw
+receipt. A primary `Increase memory` fails even when the prose also suggests
+restoring access.
 
 This route needs an AWS account with permission to read the published dataset
 and the recorded evaluation trace. It does not change the application or
@@ -83,8 +92,9 @@ its normal bounded formatting follow-up inside that run. A missing report is
 prompt, and signed-thinking/reasoning from the new task; the original trace is
 provenance, not candidate output. The application's real
 `investigation.create_agent` starts the fresh agent run for each prompt; its
-normal bounded formatting follow-up remains inside that run. Native
-`Equals` compares action, target, value, and unit.
+normal bounded formatting follow-up remains inside that run. Native `Equals`
+compares the reviewed primary action and target; the selected version remains
+in the raw receipt.
 
 Run the original prompt in your IDE and record the actual result, then edit the
 recommendation rule in `agent/prompt.py`, save, and run the same Case again.

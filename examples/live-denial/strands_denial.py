@@ -24,7 +24,11 @@ from strands_evals import Case, Experiment
 from strands_evals.evaluators.deterministic import Equals
 
 from investigation import MODEL_ID, RUN_SECONDS, create_agent
-from score_denial import exact_action_matches
+from score_denial import (
+    exact_action_matches,
+    native_evaluator_actual_output,
+    native_evaluator_expected_output,
+)
 import investigation
 import prompt
 import strands_denial_io
@@ -38,20 +42,10 @@ class NoNewReads:
         return []
 
 
-def native_evaluator_output(expected: Mapping[str, Any], actual: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Canonicalize a valid recovered-case explanation for native ``Equals``."""
+def native_evaluator_output(actual: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """Canonicalize the structured action before native ``Equals``."""
 
-    if (
-        expected == {"action": "Other", "target": None, "unit": None}
-        and set(actual) == {"action", "target", "value", "unit"}
-        and actual.get("action") == "Other"
-        and actual.get("target") is None
-        and actual.get("unit") is None
-        and isinstance(actual.get("value"), str)
-        and bool(actual["value"].strip())
-    ):
-        return {"action": "Other", "target": None, "unit": None}
-    return actual
+    return native_evaluator_actual_output(actual)
 
 
 def select_decision(scenario: Mapping[str, Any], spans: list[Mapping[str, Any]]) -> Mapping[str, Any]:
@@ -118,7 +112,7 @@ def run_experiment(scenario_path: Path, trace_path: Path):
     case = Case(
         name=scenario["scenario_id"],
         input=scenario["turns"][0]["input"],
-        expected_output=scenario["metadata"]["expected_recommendation"],
+        expected_output=native_evaluator_expected_output(scenario["metadata"]["expected_recommendation"]),
         metadata={
             "scenarioSha256": identity["scenarioSha256"],
             "traceSha256": identity["traceSha256"],
@@ -163,7 +157,7 @@ def run_experiment(scenario_path: Path, trace_path: Path):
         if result.structured_output is None:
             raise RuntimeError("agent did not return a structured report")
         actual = result.structured_output.recommendation.model_dump()
-        return {"output": native_evaluator_output(test_case.expected_output, actual)}
+        return {"output": native_evaluator_output(actual)}
 
     report = Experiment(cases=[case], evaluators=[Equals()]).run_evaluations(generate_recommendation)
     rows = getattr(report, "detailed_results", [])

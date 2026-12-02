@@ -1,6 +1,7 @@
 """Score the original investigation using the case downloaded from AgentCore."""
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -8,26 +9,80 @@ import boto3
 from bedrock_agentcore.evaluation.utils.cloudwatch_span_helper import fetch_spans_from_cloudwatch
 
 
+def _is_canonical_restore(value):
+    """Return whether a recommendation is a structured Inventory restore."""
+    return (
+        isinstance(value, Mapping)
+        and set(value) == {"action", "target", "value", "unit"}
+        and value.get("action") == "Restore inventory access"
+        and value.get("target") == "inventory"
+        and value.get("unit") == "version"
+        and isinstance(value.get("value"), str)
+        and value["value"].isascii()
+        and value["value"].isdecimal()
+        and not value["value"].startswith("0")
+    )
+
+
+def _is_reviewed_restore(value):
+    """Return whether a reviewed expectation identifies the restore action."""
+    return (
+        isinstance(value, Mapping)
+        and (
+            (
+                set(value) == {"action", "target"}
+                and value.get("action") == "Restore inventory access"
+                and value.get("target") == "inventory"
+            )
+            or _is_canonical_restore(value)
+        )
+    )
+
+
+def _is_complete_other(value):
+    """Return whether a candidate contains a non-empty Other explanation."""
+    return (
+        isinstance(value, Mapping)
+        and set(value) == {"action", "target", "value", "unit"}
+        and value.get("action") == "Other"
+        and value.get("target") is None
+        and value.get("unit") is None
+        and isinstance(value.get("value"), str)
+        and bool(value["value"].strip())
+    )
+
+
+def native_evaluator_expected_output(value):
+    """Project the reviewed action into the native evaluator's comparison form."""
+    if _is_reviewed_restore(value):
+        return {"action": "Restore inventory access", "target": "inventory"}
+    return value
+
+
+def native_evaluator_actual_output(value):
+    """Project a candidate action without consulting the reviewed version."""
+    if _is_canonical_restore(value):
+        return {"action": "Restore inventory access", "target": "inventory"}
+    if _is_complete_other(value):
+        return {"action": "Other", "target": None, "unit": None}
+    # Incomplete restore and Other objects must not compare equal to their
+    # projected reviewed forms. The raw receipt still retains the object.
+    if (
+        isinstance(value, Mapping)
+        and value.get("action") in {"Restore inventory access", "Other"}
+    ):
+        return None
+    return value
+
+
 def exact_action_matches(expected, actual):
     """Compare the operator-facing fields of this Inventory recommendation."""
-    if expected == {"action": "Other", "target": None, "unit": None}:
-        # The recovered case leaves the explanation to the agent and the judge.
-        if not isinstance(actual, dict):
-            return False
-        explanation = actual.get("value")
-        return (
-            isinstance(explanation, str) and bool(explanation.strip())
-            and actual == {**expected, "value": explanation}
-        )
-    version = expected.get("value") if isinstance(expected, dict) else None
-    if not (
-        isinstance(version, str) and version.isascii() and version.isdecimal()
-        and not version.startswith("0")
-        and expected == {"action": "Restore inventory access", "target": "inventory",
-                         "value": version, "unit": "version"}
+    if (
+        expected != {"action": "Other", "target": None, "unit": None}
+        and not _is_reviewed_restore(expected)
     ):
         raise SystemExit("Review metadata.expected_recommendation for this Inventory case, then publish a version.")
-    return actual == expected
+    return native_evaluator_expected_output(expected) == native_evaluator_actual_output(actual)
 
 
 def score_trace(client, spans, *, trace_id, session_id, expected_response):
@@ -59,7 +114,15 @@ def main():
         raise SystemExit("Add expected_response to the turn in AgentCore, publish a version, and download it.")
     source = case["metadata"]["source"]
     print("Source trace:", source["trace_id"])
-    print("Expected:", turn["expected_response"], flush=True)
+    expected = case["metadata"].get("expected_recommendation")
+    judge_reference = turn["expected_response"]
+    if isinstance(expected, dict) and expected.get("action") == "Restore inventory access":
+        judge_reference = (
+            "The primary recommendation selected by the agent is Restore inventory access for Inventory. "
+            "Any Inventory version is acceptable. Increasing memory as the primary recommendation is "
+            "incorrect even when the report diagnoses an access denial or lists restoring access as an alternative."
+        )
+    print("Expected:", judge_reference, flush=True)
 
     # The recorded prompt contains the investigation start time.
     started = next((line for line in turn["input"].splitlines() if line.startswith("Started: ")), None)
@@ -84,7 +147,6 @@ def main():
     Path("original-trace.json").write_text(json.dumps(spans) + "\n")
     print("CloudWatch spans:", len(spans))
     actual = report["recommendation"]
-    expected = case["metadata"].get("expected_recommendation")
     print("Actual:", actual)
     action_check = "INCOMPLETE"
     if expected is None:
@@ -96,13 +158,14 @@ def main():
 
     score = score_trace(
         aws.client("bedrock-agentcore"), spans, trace_id=source["trace_id"],
-        session_id=source["session_id"], expected_response=turn["expected_response"],
+        session_id=source["session_id"], expected_response=judge_reference,
     )
     print("AgentCore:", score["label"], score["value"])
     print(score["explanation"])
     summary = {
         "scenarioId": case["scenario_id"], "traceId": source["trace_id"], "sessionId": source["session_id"],
-        "expectedResponse": turn["expected_response"], "expectedAction": expected, "actualAction": actual,
+        "expectedResponse": turn["expected_response"], "judgeReference": judge_reference,
+        "expectedAction": expected, "actualAction": actual,
         "exactAction": action_check, "agentcore": score,
     }
     Path("original-score.json").write_text(json.dumps(summary, indent=2) + "\n")

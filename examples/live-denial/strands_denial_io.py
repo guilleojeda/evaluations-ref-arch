@@ -56,6 +56,10 @@ def _expected_recommendation(value: Any) -> dict[str, Any]:
         }:
             raise InputMismatch("Other expectation must have only null target and unit")
         return dict(expected)
+    if set(expected) == {"action", "target"} and expected == {
+        "action": "Restore inventory access", "target": "inventory",
+    }:
+        return dict(expected)
     if (
         set(expected) != {"action", "target", "value", "unit"}
         or expected.get("action") != "Restore inventory access"
@@ -67,7 +71,7 @@ def _expected_recommendation(value: Any) -> dict[str, Any]:
         or expected["value"].startswith("0")
     ):
         raise InputMismatch(
-            "expected_recommendation must be Restore inventory access with a canonical version"
+            "expected_recommendation must identify Restore inventory access for inventory"
         )
     return dict(expected)
 

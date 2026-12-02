@@ -1,9 +1,12 @@
 # Run the opening denial through native Strands
 
-This example compares the operator action from one real AgentCore denial
-decision with a prompt edit. It reads the downloaded `denial-case.json` and the
-matching `original-trace.json`, then replays the recorded conversation through
-the application agent with no new evidence reads.
+This example compares the primary operator action from one real AgentCore
+denial decision with a prompt edit. It reads the downloaded `denial-case.json`
+and the matching `original-trace.json`, then replays the recorded conversation
+through the application agent with no new evidence reads. The comparison is
+about the action and target: a restore recommendation passes for any selected
+Inventory version, while a primary memory increase fails even if the prose
+also suggests restoring access.
 
 The model receives the alarm input plus the public assistant/tool history from
 the selected final `chat` span. Signed `reasoningContent` blocks are omitted;
@@ -17,9 +20,9 @@ Create a fixed AgentCore dataset scenario from the completed investigation
 trace. Do not enable expected response or expected trajectory when creating the
 dataset: the original answer must remain a candidate result, not the answer
 key. Before publishing, author both fields: `turns[0].expected_response` is
-the prose reference used by the hosted Correctness evaluator, while
-`metadata.expected_recommendation` is the structured action checked by this
-example.
+the prose reference retained in the case, while `metadata.expected_recommendation`
+is the primary structured action checked by this example. For restore cases,
+AgentCore's reference follows that primary selection.
 
 For an access-denied Inventory incident, the expected structured action is:
 
@@ -27,24 +30,24 @@ For an access-denied Inventory incident, the expected structured action is:
 {
   "turns": [{
     "input": "Investigate this originating alarm transition. ...",
-    "expected_response": "Restore Inventory access by routing the live alias to the healthy version 167 at the same 256 MB."
+    "expected_response": "Restore Inventory access by routing the live alias to a healthy version at the same 256 MB."
   }],
   "metadata": {
     "expected_recommendation": {
       "action": "Restore inventory access",
-      "target": "inventory",
-      "value": "167",
-      "unit": "version"
+      "target": "inventory"
     }
   }
 }
 ```
 
-`167` is an example value; use the healthy version observed in your own
-configuration evidence.
-
-Use the healthy published version from the configuration evidence and keep the
-canonical decimal string. If the incident has already recovered, use
+New reviewed restore actions use only `action` and `target`. Older published
+cases with the full `value` and `unit` annotations remain accepted; when the
+agent returns that full form, the selected version stays in the raw
+`original-score.json` or `strands-result.json` receipt but does not decide the
+restore comparison. If you preserve the older form, use the healthy version
+from the configuration evidence as a canonical decimal string. If the incident
+has already recovered, use
 `{"action":"Other","target":null,"unit":null}`; the agent must put a
 non-empty explanation in its returned `value`.
 
@@ -119,7 +122,8 @@ The code intentionally uses the application constructor:
    `structured_output_attempts: 2` allowance lets Strands perform at most one
    prose-format follow-up and one schema correction inside that invocation; a
    completed structured report is not rerun.
-5. The separate exact-action check compares action, target, value and unit.
+5. The separate exact-action check compares the primary action and target; the
+   selected version remains visible in the raw receipt.
 
 For a reviewed `Other` case, native `Equals` compares the canonical action,
 target and unit after a non-empty explanation has been validated; the full

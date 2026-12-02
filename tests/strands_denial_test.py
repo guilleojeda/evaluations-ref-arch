@@ -159,10 +159,51 @@ class NativeDenialContractTests(unittest.TestCase):
         self.assertFalse(self.runner.exact_action_matches(expected, wrong))
         self.assertTrue(self.runner.exact_action_matches(expected, expected))
 
+    def test_restore_version_is_not_part_of_the_action_match(self):
+        expected = {"action": "Restore inventory access", "target": "inventory", "value": "167", "unit": "version"}
+        actual = {**expected, "value": "168"}
+        expected_output = self.runner.native_evaluator_expected_output(expected)
+        canonical = self.runner.native_evaluator_output(actual)
+        self.assertEqual(actual["value"], "168", "the raw actual value remains available to the receipt")
+        self.assertEqual(expected_output, {"action": "Restore inventory access", "target": "inventory"})
+        self.assertEqual(canonical, expected_output)
+        row = Equals().evaluate(SimpleNamespace(expected_output=expected_output, actual_output=canonical))[0]
+        self.assertTrue(row.test_pass)
+        self.assertTrue(self.runner.exact_action_matches(expected, actual))
+
+    def test_restore_expectation_may_omit_version(self):
+        expected = {"action": "Restore inventory access", "target": "inventory"}
+        actual = {
+            "action": "Restore inventory access", "target": "inventory",
+            "value": "168", "unit": "version",
+        }
+        loaded = self.runner.strands_denial_io._expected_recommendation(expected)
+        self.assertEqual(loaded, expected)
+        expected_output = self.runner.native_evaluator_expected_output(expected)
+        canonical = self.runner.native_evaluator_output(actual)
+        row = Equals().evaluate(SimpleNamespace(expected_output=expected_output, actual_output=canonical))[0]
+        self.assertTrue(row.test_pass)
+        self.assertTrue(self.runner.exact_action_matches(expected, actual))
+        incomplete = dict(expected)
+        incomplete_output = self.runner.native_evaluator_output(incomplete)
+        incomplete_row = Equals().evaluate(
+            SimpleNamespace(expected_output=expected_output, actual_output=incomplete_output)
+        )[0]
+        self.assertFalse(incomplete_row.test_pass)
+        self.assertFalse(self.runner.exact_action_matches(expected, incomplete))
+
+    def test_missing_other_explanation_cannot_match_three_field_expected(self):
+        expected = {"action": "Other", "target": None, "unit": None}
+        actual = dict(expected)
+        canonical = self.runner.native_evaluator_output(actual)
+        row = Equals().evaluate(SimpleNamespace(expected_output=expected, actual_output=canonical))[0]
+        self.assertFalse(row.test_pass)
+        self.assertFalse(self.runner.exact_action_matches(expected, actual))
+
     def test_recovered_other_with_explanation_passes_native_equals(self):
         expected = {"action": "Other", "target": None, "unit": None}
         actual = {**expected, "value": "Verify the recovered alias before changing configuration."}
-        canonical = self.runner.native_evaluator_output(expected, actual)
+        canonical = self.runner.native_evaluator_output(actual)
         row = Equals().evaluate(SimpleNamespace(expected_output=expected, actual_output=canonical))[0]
         self.assertTrue(row.test_pass)
         self.assertTrue(self.runner.exact_action_matches(expected, actual))
@@ -172,7 +213,7 @@ class NativeDenialContractTests(unittest.TestCase):
         invalid = {**expected, "value": ""}
         wrong = {"action": "Increase memory", "target": "inventory", "value": 512, "unit": "MB"}
         for actual in (invalid, wrong):
-            canonical = self.runner.native_evaluator_output(expected, actual)
+            canonical = self.runner.native_evaluator_output(actual)
             row = Equals().evaluate(SimpleNamespace(expected_output=expected, actual_output=canonical))[0]
             self.assertFalse(row.test_pass)
             self.assertFalse(self.runner.exact_action_matches(expected, actual))
@@ -187,7 +228,7 @@ class NativeDenialContractTests(unittest.TestCase):
             report = {
                 "assessment": "ongoing",
                 "summary": "Inventory reads remain denied.",
-                "recommendation": expected,
+                "recommendation": {**expected, "value": "168"},
                 "evidence": [{
                     "source": "captured",
                     "resource": "inventory",
@@ -214,7 +255,7 @@ class NativeDenialContractTests(unittest.TestCase):
 
             with patch.object(self.runner, "create_agent", side_effect=create_follow_up_agent):
                 _identity, actual, follow_up_row, exact = self.runner.run_experiment(scenario, trace)
-            self.assertEqual(actual, expected)
+            self.assertEqual(actual["value"], "168")
             self.assertEqual(exact, "PASS")
             self.assertTrue(follow_up_row.test_pass)
             self.assertEqual(follow_up_invocations, [1])
@@ -229,7 +270,11 @@ class NativeDenialContractTests(unittest.TestCase):
             )
 
             completed_wrong = {"action": "Increase memory", "target": "inventory", "value": 512, "unit": "MB"}
-            wrong_model = NativeStructuredOutputBedrock({**report, "recommendation": completed_wrong}, initial_prose=False)
+            wrong_model = NativeStructuredOutputBedrock({
+                **report,
+                "summary": "Restore inventory access is mentioned, but this report selects a memory change.",
+                "recommendation": completed_wrong,
+            }, initial_prose=False)
             wrong_invocations = []
 
             def create_wrong_agent(provider, **kwargs):
@@ -322,7 +367,7 @@ class NativeDenialContractTests(unittest.TestCase):
             "expected": {"action": "Restore inventory access", "target": "inventory", "value": "167", "unit": "version"},
             "decisionStartTimeUnixNano": "20", "spanCount": 1, "signedBlocksOmitted": 1,
         }
-        actual = identity["expected"]
+        actual = {**identity["expected"], "value": "168"}
         row = SimpleNamespace(test_pass=True, score=1.0, reason="actual_output matches expected value")
         prompt_module = SimpleNamespace(SYSTEM_PROMPT="prompt", PROMPT_SHA256=hashlib.sha256(b"prompt").hexdigest(), __file__=__file__)
         investigation_module = SimpleNamespace(__file__=__file__)
@@ -339,6 +384,8 @@ class NativeDenialContractTests(unittest.TestCase):
             receipt = json.loads(result.read_text())
             self.assertEqual(receipt["status"], "pass")
             self.assertNotEqual(receipt["sessionId"], receipt["sourceSessionId"])
+            self.assertEqual(receipt["expected"]["value"], "167")
+            self.assertEqual(receipt["actual"]["value"], "168")
             with patch.object(self.runner.strands_denial_io, "prompt_digest", return_value=prompt_module.PROMPT_SHA256):
                 with patch.object(self.runner, "run_experiment", return_value=(identity, actual, SimpleNamespace(test_pass=False, score=0.0, reason="wrong"), "FAIL")):
                     code = self.runner.strands_denial_io.run_cli(

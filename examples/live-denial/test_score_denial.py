@@ -55,11 +55,18 @@ class OriginalTraceTest(unittest.TestCase):
         matches = runpy.run_path(str(SCRIPT))["exact_action_matches"]
         restore = {"action": "Restore inventory access", "target": "inventory", "unit": "version", "value": "42"}
         self.assertTrue(matches(restore, restore))
-        self.assertFalse(matches(restore, {**restore, "value": "43"}))
+        self.assertTrue(matches(restore, {**restore, "value": "43"}))
         recovered = {"action": "Other", "target": None, "unit": None}
         self.assertTrue(matches(recovered, {**recovered, "value": "Verify another checkout."}))
         self.assertFalse(matches(recovered, {**recovered, "value": ""}))
         self.assertFalse(matches(recovered, restore))
+
+    def test_restore_expectation_can_omit_version(self):
+        matches = runpy.run_path(str(SCRIPT))["exact_action_matches"]
+        expected = {"action": "Restore inventory access", "target": "inventory"}
+        actual = {**expected, "value": "43", "unit": "version"}
+        self.assertTrue(matches(expected, actual))
+        self.assertFalse(matches(expected, {**actual, "action": "Increase memory", "value": 512, "unit": "MB"}))
 
     def test_an_unreviewed_draft_never_calls_aws(self):
         with tempfile.TemporaryDirectory() as tmp, chdir(tmp):

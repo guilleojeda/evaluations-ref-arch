@@ -133,6 +133,9 @@ def _validate_scenario(raw: bytes) -> dict[str, Any]:
     if action == "Other":
         if expected.get("target") is not None or expected.get("unit") is not None or expected.get("value") is not None:
             raise AudiencePreparationError("native Other recommendation has an invalid shape")
+    elif action == "Restore inventory access" and set(expected) == {"action", "target"}:
+        if expected.get("target") != "inventory":
+            raise AudiencePreparationError("native restore recommendation must target inventory")
     else:
         for key in ("target", "value", "unit"):
             _nonempty(expected.get(key), f"scenario expected recommendation {key}")
