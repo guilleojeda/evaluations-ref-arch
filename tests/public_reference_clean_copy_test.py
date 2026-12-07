@@ -76,7 +76,9 @@ class PublicReferenceCleanCopyTest(unittest.TestCase):
                 key: value
                 for key, value in os.environ.items()
                 if not key.startswith("AWS_")
-                and not key.startswith("UV_")
+                # GitHub Actions warms a job-scoped wheel cache during uv sync.
+                # The copied project still installs into its own environment offline.
+                and (not key.startswith("UV_") or key == "UV_CACHE_DIR")
                 and key not in blocked_environment
             }
             environment.update({
