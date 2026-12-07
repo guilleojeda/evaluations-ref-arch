@@ -169,7 +169,7 @@ test('reuses the protected canonical manifest identity for numeric and Unicode f
   };
   const digest = execFileSync('python3', ['-c', [
     'import json, sys',
-    'sys.path.insert(0, "agent")',
+    'sys.path.insert(0, "ref-arch")',
     'from release_gate import sha256_json',
     'print(sha256_json(json.loads(sys.argv[1])))',
   ].join('\n'), JSON.stringify(identity)], { encoding: 'utf8' }).trim();
