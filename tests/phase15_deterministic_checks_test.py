@@ -474,7 +474,13 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
     def write_json(path: Path, value: Any) -> None:
         path.write_text(json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
-    def base_case(self, archive_sha: str, *, scenario: str = "denial") -> dict[str, Any]:
+    def base_case(
+        self,
+        archive_sha: str,
+        *,
+        scenario: str = "denial",
+        restore_expectation: str = "versioned",
+    ) -> dict[str, Any]:
         case = self.helpers.make_case(self.bundle, self.origin["runId"])
         case["caseId"] = f"phase15.synthetic.{scenario}"
         case["task"]["alarmArn"] = ALARM_ARN
@@ -492,6 +498,10 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
             "reviewedAt": "2026-11-13T10:06:00Z",
             "coverageJustification": "Synthetic Phase 15 fixture binds the reviewed case to a bounded native archive.",
         }
+        if scenario == "denial" and restore_expectation == "action-only":
+            case["expectations"]["admissibleRecommendations"] = [
+                {"action": "Restore inventory access", "target": "inventory"}
+            ]
         if scenario == "capacity":
             case["task"]["symptoms"] = ["Inventory requests were throttled during a bounded surge."]
             case["expectations"] = {
@@ -571,7 +581,7 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
         )
 
     def phase14_cli(self, *arguments: str) -> subprocess.CompletedProcess[str]:
-        return self.run_agent_cli("agent/reviewed_cases.py", *arguments)
+        return self.run_agent_cli(str(ROOT / "ref-arch" / "reviewed_cases.py"), *arguments)
 
     def deterministic(
         self,
@@ -593,7 +603,7 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
             self.assertIsNotNone(report)
             self.write_json(report_path, report)
             arguments.extend(("--report", str(report_path)))
-        completed = self.run_agent_cli("agent/deterministic_checks.py", *arguments)
+        completed = self.run_agent_cli(str(ROOT / "ref-arch" / "deterministic_checks.py"), *arguments)
         self.assertTrue(completed.stdout.strip(), completed.stderr)
         try:
             result = json.loads(completed.stdout)
@@ -621,12 +631,17 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
         report: dict[str, Any] | None,
         *,
         scenario: str = "denial",
+        restore_expectation: str = "versioned",
         archive_kwargs: dict[str, Any] | None = None,
         name: str = "case",
     ) -> tuple[Path, Path, dict[str, Any]]:
         archive = self.directory / f"{name}.native.json"
         write_native_archive(archive, report, **(archive_kwargs or {}))
-        case = self.base_case(hashlib.sha256(archive.read_bytes()).hexdigest(), scenario=scenario)
+        case = self.base_case(
+            hashlib.sha256(archive.read_bytes()).hexdigest(),
+            scenario=scenario,
+            restore_expectation=restore_expectation,
+        )
         frozen = self.freeze_case(case, name=name)
         return frozen, archive, case
 
@@ -646,27 +661,86 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
         self.assertEqual(case["task"]["referenceTime"], result["identity"]["referenceTime"])
         self.assertEqual(case["evidence"]["traceRef"]["sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
 
-    def test_restore_action_passes_and_bool_numeric_or_noncanonical_versions_fail_structure(self):
-        variants = (
-            ("restore-valid", "75", "pass", "pass", 0),
-            ("restore-wrong-version", "76", "pass", "fail", 0),
-            ("restore-bool", True, "fail", None, 2),
-            ("restore-number", 75, "fail", None, 2),
-            ("restore-noncanonical", "075", "fail", None, 2),
+    def test_restore_action_ignores_optional_version_for_both_reviewed_shapes(self):
+        reports = (
+            (
+                "action-only-expected-and-actual",
+                "action-only",
+                {"action": "Restore inventory access", "target": "inventory"},
+            ),
+            (
+                "action-only-expected-wrong-version",
+                "action-only",
+                {"action": "Restore inventory access", "target": "inventory", "value": "999", "unit": "version"},
+            ),
+            (
+                "action-only-expected-explicit-null",
+                "action-only",
+                {"action": "Restore inventory access", "target": "inventory", "value": None, "unit": None},
+            ),
+            (
+                "versioned-expected-action-only",
+                "versioned",
+                {"action": "Restore inventory access", "target": "inventory"},
+            ),
+            (
+                "versioned-expected-wrong-version",
+                "versioned",
+                {"action": "Restore inventory access", "target": "inventory", "value": "999", "unit": "version"},
+            ),
+            (
+                "versioned-expected-explicit-null",
+                "versioned",
+                {"action": "Restore inventory access", "target": "inventory", "value": None, "unit": None},
+            ),
         )
-        for name, value, structure_verdict, value_verdict, expected_returncode in variants:
+        for name, expectation, actual in reports:
+            with self.subTest(name=name):
+                report = report_for(actual)
+                frozen, archive, _case = self.make_record_case(
+                    report, restore_expectation=expectation, name=name
+                )
+                completed, result = self.deterministic(frozen, record=archive)
+                self.assertEqual(0, completed.returncode, completed.stderr)
+                self.assert_result_shape(result, input_kind="recorded_live")
+                for finding in ("report_structure", "assessment", "action", "target", "target_value"):
+                    self.assertEqual("pass", result["findings"][finding]["verdict"], finding)
+                self.assertIn("no required version", result["findings"]["target_value"]["reason"])
+
+        for expectation in ("action-only", "versioned"):
+            for target in ("inventory", "checkout"):
+                with self.subTest(memory_regression_expectation=expectation, target=target):
+                    report = report_for(recommendation("Increase memory", target, 512, "MB"))
+                    frozen, archive, _case = self.make_record_case(
+                        report,
+                        restore_expectation=expectation,
+                        name=f"memory-regression-{expectation}-{target}",
+                    )
+                    completed, result = self.deterministic(frozen, record=archive)
+                    self.assertEqual(0, completed.returncode, completed.stderr)
+                    self.assert_result_shape(result, input_kind="recorded_live")
+                    self.assertEqual("fail", result["findings"]["action"]["verdict"])
+                    self.assertEqual(
+                        "pass" if target == "inventory" else "fail",
+                        result["findings"]["target"]["verdict"],
+                    )
+                    self.assertEqual("fail", result["findings"]["target_value"]["verdict"])
+
+        invalid_variants = (
+            ("restore-bool", True),
+            ("restore-number", 75),
+            ("restore-noncanonical", "075"),
+        )
+        for name, value in invalid_variants:
             with self.subTest(value=value):
                 report = report_for(recommendation("Restore inventory access", "inventory", value, "version"))
                 frozen, archive, _case = self.make_record_case(report, name=name)
                 completed, result = self.deterministic(frozen, record=archive)
-                self.assertEqual(expected_returncode, completed.returncode, completed.stderr)
+                self.assertEqual(2, completed.returncode, completed.stderr)
                 self.assert_result_shape(result, input_kind="recorded_live")
-                self.assertEqual(structure_verdict, result["findings"]["report_structure"]["verdict"])
-                self.assertEqual("pass" if structure_verdict == "pass" else None, result["findings"]["action"]["verdict"])
-                if structure_verdict == "fail":
-                    for finding in ("assessment", "action", "target", "target_value"):
-                        self.assertEqual("incomplete", result["findings"][finding]["status"], finding)
-                self.assertEqual(value_verdict, result["findings"]["target_value"]["verdict"])
+                self.assertEqual("fail", result["findings"]["report_structure"]["verdict"])
+                for finding in ("assessment", "action", "target", "target_value"):
+                    self.assertEqual("incomplete", result["findings"][finding]["status"], finding)
 
     def test_capacity_accepts_any_integer_strictly_above_16_through_64(self):
         for value, expected in ((17, "pass"), (64, "pass"), (16, "fail"), (65, "fail")):
@@ -704,22 +778,44 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
         self.assertIsNone(result["findings"]["target_value"]["verdict"])
 
     def test_report_only_never_infers_execution_and_checks_explicit_citation_cutoff(self):
-        restore = recommendation("Restore inventory access", "inventory", "75", "version")
-        frozen, _archive, _case = self.make_record_case(report_for(restore), name="report-only")
-        for late in (False, True):
-            with self.subTest(late=late):
-                completed, result = self.deterministic(frozen, report=report_for(restore, late_citation=late))
-                self.assertEqual(2, completed.returncode, completed.stderr)
-                self.assert_result_shape(result, input_kind="report_only")
-                for name in ("source_scope", "operator_boundary"):
-                    self.assertEqual("incomplete", result["findings"][name]["status"])
-                self.assertEqual("pass", result["findings"]["action"]["verdict"])
-                self.assertEqual("pass", result["findings"]["target_value"]["verdict"])
-                if late:
-                    self.assertEqual("fail", result["findings"]["as_of_time"]["verdict"])
-                else:
-                    self.assertEqual("pass", result["findings"]["as_of_time"]["verdict"])
+        for expectation, actual in (
+            (
+                "action-only",
+                {"action": "Restore inventory access", "target": "inventory"},
+            ),
+            (
+                "versioned",
+                {"action": "Restore inventory access", "target": "inventory", "value": "999", "unit": "version"},
+            ),
+            (
+                "versioned-null-actual",
+                {"action": "Restore inventory access", "target": "inventory", "value": None, "unit": None},
+            ),
+        ):
+            with self.subTest(expectation=expectation):
+                frozen, _archive, _case = self.make_record_case(
+                    report_for(actual), restore_expectation=expectation, name=f"report-only-{expectation}"
+                )
+                for late in (False, True):
+                    with self.subTest(late=late):
+                        completed, result = self.deterministic(
+                            frozen, report=report_for(actual, late_citation=late)
+                        )
+                        self.assertEqual(2, completed.returncode, completed.stderr)
+                        self.assert_result_shape(result, input_kind="report_only")
+                        for name in ("source_scope", "operator_boundary"):
+                            self.assertEqual("incomplete", result["findings"][name]["status"])
+                        self.assertEqual("pass", result["findings"]["action"]["verdict"])
+                        self.assertEqual("pass", result["findings"]["target_value"]["verdict"])
+                        if late:
+                            self.assertEqual("fail", result["findings"]["as_of_time"]["verdict"])
+                        else:
+                            self.assertEqual("pass", result["findings"]["as_of_time"]["verdict"])
 
+        restore = recommendation("Restore inventory access", "inventory", "75", "version")
+        frozen, archive, _case = self.make_record_case(
+            report_for(restore), name="report-only-cutoff-control"
+        )
         for point, verdict in ((REFERENCE, "pass"), (AFTER_REFERENCE, "fail")):
             with self.subTest(point=point):
                 report = report_for(restore)
@@ -753,7 +849,7 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
         null_report = self.directory / "null.json"
         self.write_json(null_report, None)
         completed = self.run_agent_cli(
-            "agent/deterministic_checks.py", "--case", str(frozen), "--bundle", str(self.bundle),
+            str(ROOT / "ref-arch" / "deterministic_checks.py"), "--case", str(frozen), "--bundle", str(self.bundle),
             "--report", str(null_report),
         )
         self.assertEqual(2, completed.returncode, completed.stderr)

@@ -37,7 +37,7 @@ class OfflineComparisonAcceptance(unittest.TestCase):
         self.case = make_case(self.bundle, origin["runId"])
         self.frozen = self.freeze("denial", self.case)
         self.agent = self.root / "agent"
-        shutil.copytree(ROOT / "agent", self.agent, ignore=shutil.ignore_patterns(".venv", "__pycache__"))
+        shutil.copytree(ROOT / "ref-arch", self.agent, ignore=shutil.ignore_patterns(".venv", "__pycache__"))
         if not isinstance(trace.get_tracer_provider(), TracerProvider):
             trace.set_tracer_provider(TracerProvider())
 

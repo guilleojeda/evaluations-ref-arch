@@ -21,7 +21,7 @@ from support.prompt_fixture import materialize_faulty_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "agent"))
+sys.path.insert(0, str(ROOT / "ref-arch"))
 
 from captured_execution import load_execution, run_captured_case  # noqa: E402
 from evaluation_telemetry import score_execution  # noqa: E402
@@ -121,7 +121,7 @@ class StructuredOutputFallbackAcceptance(unittest.TestCase):
         self.source_temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.source_temp.cleanup)
         self.agent_source = materialize_faulty_source(
-            ROOT / "agent",
+            ROOT / "ref-arch",
             Path(self.source_temp.name),
             ROOT / "tests/fixtures/phase20_faulty_prompt.py",
         )

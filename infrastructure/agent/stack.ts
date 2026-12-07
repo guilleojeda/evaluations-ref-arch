@@ -16,6 +16,22 @@ const RUNTIME_NAME = "IncidentTriageDemoAgent";
 const ADAPTER_NAME = "IncidentTriageDemoAlarmAdapter";
 const ALARM_ARN = `arn:aws:cloudwatch:${REGION}:${ACCOUNT}:alarm:IncidentTriageDemoAppStage5xx`;
 const EVIDENCE_BUCKET = `incident-triage-demo-evidence-${ACCOUNT}-${REGION}`;
+// The Runtime receives concrete application identities explicitly.  Keep the
+// existing logical resource names and archive keys; this boundary only makes
+// the host scope reusable for a renamed deployment.
+const RESOURCE_SCOPE_JSON = JSON.stringify({
+  logGroups: {
+    gateway: "/aws/apigateway/IncidentTriageDemoApp",
+    checkout: "/aws/lambda/IncidentTriageDemoCheckout",
+    inventory: "/aws/lambda/IncidentTriageDemoInventory",
+  },
+  functions: { checkout: "IncidentTriageDemoCheckout", inventory: "IncidentTriageDemoInventory" },
+  gatewayName: "IncidentTriageDemoApp",
+  apiStage: "$default",
+  inventoryTable: "IncidentTriageDemoInventory",
+  inventoryRoles: ["IncidentTriageDemoAppInventoryRole", "IncidentTriageDemoAppInventoryDeniedRole"],
+  inventoryDenyPolicy: "IncidentTriageDemoInventoryReadDeny",
+});
 // Both named endpoints use Opus. Previously published Sonnet versions retain
 // their original profile permission during reference rotation.
 const MODEL_ID = "us.anthropic.claude-opus-5-5";
@@ -125,10 +141,12 @@ export class AgentStack extends DemoStack {
       environmentVariables: {
         AGENT_RUN_TABLE: runs.tableName, AGENT_SOURCE_BUCKET: EVIDENCE_BUCKET, AGENT_SOURCE_PREFIX: "agent-source/",
         AGENT_ALARM_ARN: ALARM_ARN, AGENT_MODEL_ID: MODEL_ID, AGENT_ACCOUNT_ID: ACCOUNT, AGENT_REGION: REGION,
+        AGENT_RUNTIME_NAME: RUNTIME_NAME,
         AGENT_CANDIDATE_ID: "faulty",
         AGENT_SOURCE_REVISION: bootstrapValue(publishedRuntimeCodeRevision.valueAsString, revision.valueAsString),
         AGENT_ARTIFACT_SHA256: bootstrapValue(publishedRuntimeArtifactDigest.valueAsString, artifactSha256),
         AGENT_ENDPOINT_NAME: "faulty", AGENT_APP_HTTP_API_ID: apiId.valueAsString,
+        AGENT_RESOURCE_SCOPE_JSON: RESOURCE_SCOPE_JSON,
         OTEL_TRACES_SAMPLER: "always_on", OTEL_SERVICE_NAME: RUNTIME_NAME,
         OTEL_PYTHON_DISTRO: "aws_distro", OTEL_PYTHON_CONFIGURATOR: "aws_configurator", OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
         AGENT_OBSERVABILITY_ENABLED: "true", OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `https://xray.${REGION}.amazonaws.com/v1/traces`, OTEL_AWS_APPLICATION_SIGNALS_ENABLED: "false",

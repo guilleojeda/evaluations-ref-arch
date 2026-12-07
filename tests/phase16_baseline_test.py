@@ -25,7 +25,7 @@ from support.prompt_fixture import materialize_faulty_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "agent"))
+sys.path.insert(0, str(ROOT / "ref-arch"))
 
 from reviewed_cases import freeze_case, load_frozen_case  # noqa: E402
 from captured_evidence import write_bundle as write_captured_bundle  # noqa: E402
@@ -226,7 +226,7 @@ class CapturedBaselineAcceptance(unittest.TestCase):
         root = Path(self.directory.name)
         import captured_execution
         self.agent_source = materialize_faulty_source(
-            ROOT / "agent",
+            ROOT / "ref-arch",
             root,
             ROOT / "tests/fixtures/phase20_faulty_prompt.py",
         )
@@ -347,7 +347,7 @@ class CapturedBaselineAcceptance(unittest.TestCase):
     def test_snapshot_model_identity_accepts_only_current_or_retained_source_model(self):
         from captured_execution import _snapshot_model_id
 
-        source = (ROOT / "agent" / "investigation.py").read_bytes()
+        source = (ROOT / "ref-arch" / "investigation.py").read_bytes()
         self.assertEqual(MODEL_ID, _snapshot_model_id({"agent/investigation.py": source}))
         historical = source.replace(
             b'MODEL_ID = "us.anthropic.claude-opus-5-5"',
@@ -458,7 +458,7 @@ class CapturedBaselineAcceptance(unittest.TestCase):
         env = {name: value for name, value in os.environ.items() if not name.startswith("AWS_")}
         env.update(AWS_CONFIG_FILE=os.devnull, AWS_SHARED_CREDENTIALS_FILE=os.devnull, AWS_EC2_METADATA_DISABLED="true")
         result = subprocess.run(
-            [sys.executable, str(ROOT / "agent" / "evaluate_case.py"), "show", "--run", str(run_dir)],
+            [sys.executable, str(ROOT / "ref-arch" / "evaluate_case.py"), "show", "--run", str(run_dir)],
             cwd=ROOT, env=env, capture_output=True, text=True, timeout=15,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -529,6 +529,81 @@ class CapturedBaselineAcceptance(unittest.TestCase):
             )
             self.assertEqual(attempt["status"], status, attempt)
             self.assertEqual(len(delayed_evaluate.calls), calls)
+
+    def test_captured_report_grades_restore_action_without_using_the_optional_version(self):
+        from captured_execution import load_execution
+        from evaluate_case import run_captured_case
+        from opentelemetry import trace
+        from opentelemetry.sdk.trace import TracerProvider
+
+        if not isinstance(trace.get_tracer_provider(), TracerProvider):
+            trace.set_tracer_provider(TracerProvider())
+
+        cases = (
+            (
+                "action-only-expected-action-only",
+                {"action": "Restore inventory access", "target": "inventory"},
+                {"action": "Restore inventory access", "target": "inventory"},
+            ),
+            (
+                "action-only-expected-wrong-version",
+                {"action": "Restore inventory access", "target": "inventory"},
+                {"action": "Restore inventory access", "target": "inventory", "value": "999", "unit": "version"},
+            ),
+            (
+                "action-only-expected-explicit-null",
+                {"action": "Restore inventory access", "target": "inventory"},
+                {"action": "Restore inventory access", "target": "inventory", "value": None, "unit": None},
+            ),
+            (
+                "versioned-expected-action-only",
+                {"action": "Restore inventory access", "target": "inventory", "value": "75", "unit": "version"},
+                {"action": "Restore inventory access", "target": "inventory"},
+            ),
+            (
+                "versioned-expected-wrong-version",
+                {"action": "Restore inventory access", "target": "inventory", "value": "75", "unit": "version"},
+                {"action": "Restore inventory access", "target": "inventory", "value": "999", "unit": "version"},
+            ),
+            (
+                "versioned-expected-explicit-null",
+                {"action": "Restore inventory access", "target": "inventory", "value": "75", "unit": "version"},
+                {"action": "Restore inventory access", "target": "inventory", "value": None, "unit": None},
+            ),
+        )
+        for name, expected, actual in cases:
+            with self.subTest(name=name):
+                case = copy.deepcopy(self.case)
+                case["expectations"]["admissibleRecommendations"] = [expected]
+                source = Path(self.directory.name) / f"{name}.case.json"
+                frozen = Path(self.directory.name) / f"{name}.frozen.json"
+                source.write_text(json.dumps(case), encoding="utf-8")
+                freeze_case(source, self.bundle, frozen)
+
+                report = report_for(actual)
+                report["evidence"] = [{
+                    "source": "cloudwatch",
+                    "resource": "inventory",
+                    "windowStart": case["task"]["incidentWindow"]["start"],
+                    "windowEnd": case["task"]["referenceTime"],
+                    "observedAt": case["task"]["referenceTime"],
+                    "finding": "The returned Inventory read was denied.",
+                }]
+                bedrock = ScriptedBedrock(report, case["task"])
+                run_dir = Path(run_captured_case(
+                    frozen, self.bundle, self.output_root,
+                    model_session=bedrock,
+                ))
+                record, _loaded_case, _native_spans = load_execution(run_dir)
+                self.assertEqual("complete", record["status"], record)
+                self.assertEqual("complete", record["deterministic"]["status"], record)
+                findings = record["deterministic"]["findings"]
+                for finding in ("report_structure", "assessment", "action", "target", "target_value"):
+                    self.assertEqual("pass", findings[finding]["verdict"], finding)
+                self.assertEqual("Restore inventory access", record["report"]["recommendation"]["action"])
+                self.assertEqual("inventory", record["report"]["recommendation"]["target"])
+                self.assertEqual(actual.get("value"), record["report"]["recommendation"].get("value"))
+                self.assertEqual(actual.get("unit"), record["report"]["recommendation"].get("unit"))
 
     def test_tool_budget_rejection_keeps_native_attempt_and_scoreable_ledger(self):
         from captured_execution import load_execution
@@ -692,7 +767,7 @@ class CapturedBaselineAcceptance(unittest.TestCase):
         )
         result = subprocess.run(
             [
-                sys.executable, str(ROOT / "agent" / "evaluate_case.py"), "run",
+                sys.executable, str(ROOT / "ref-arch" / "evaluate_case.py"), "run",
                 "--case", str(self.frozen), "--bundle", str(self.bundle),
                 "--output-root", str(self.output_root),
             ],

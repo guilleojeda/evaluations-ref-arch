@@ -221,7 +221,7 @@ class EarlyAudienceGateTests(unittest.TestCase):
         self.assertIn("audience-case-gate:", workflow)
         self.assertIn("name: Gate audience case (fast exact action)", workflow)
         self.assertIn("Run the same audience Strands exact-action check", workflow)
-        self.assertIn("python examples/live-denial/strands_denial.py", workflow)
+        self.assertIn("python ref-arch/examples/live-denial/strands_denial.py", workflow)
         self.assertIn('--scenario "$GATE_ROOT/inputs/staging/denial-case.json"', workflow)
         self.assertIn('--trace "$GATE_ROOT/inputs/staging/original-trace.json"', workflow)
         self.assertIn('--safe-output --result "$GATE_ROOT/audience-row.json"', workflow)

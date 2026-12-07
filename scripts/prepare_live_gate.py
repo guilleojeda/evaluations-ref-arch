@@ -162,9 +162,9 @@ def _case_body(envelope: Mapping[str, Any], label: str) -> tuple[dict[str, Any],
 def _load_reviewed_case_validator() -> Any:
     """Load the project's authoritative case validator when available."""
 
-    agent_root = Path(__file__).resolve().parents[1] / "agent"
-    if str(agent_root) not in sys.path:
-        sys.path.insert(0, str(agent_root))
+    reference_root = Path(__file__).resolve().parents[1] / "ref-arch"
+    if str(reference_root) not in sys.path:
+        sys.path.insert(0, str(reference_root))
     try:
         from reviewed_cases import load_frozen_case
     except (ImportError, ModuleNotFoundError):

@@ -4,7 +4,7 @@ Checkout can still be broken when an agent gets the diagnosis right. Given the e
 
 ## Worked case: Inventory access denied
 
-Inventory tried to read its DynamoDB table, and the policy on its active execution role denied `GetItem`. The agent found the denial in the logs. It recommended **Increase memory**. A larger Lambda still has the same permissions, so the case requires **Restore inventory access** to the healthy version at the current memory. The captured alias, role, policy and change history identify which version that is.
+Inventory tried to read its DynamoDB table, and the policy on its active execution role denied `GetItem`. The agent found the denial in the logs. It recommended **Increase memory**. A larger Lambda still has the same permissions, so the case requires **Restore inventory access** for Inventory. The recorded alias, role, policy and change history explain why access is denied. The controller uses that configuration to pick a healthy version at the current memory.
 
 | Part of the evaluation | What it sees or decides |
 | --- | --- |
@@ -63,17 +63,16 @@ expected response and expected trajectory disabled during creation. AWS creates
 an editable **dataset scenario draft**. Reviewers open the draft, add
 `turns[0].expected_response` and the typed `metadata.expected_recommendation`
 in that same scenario, save it, and choose **Create version**. For an ongoing
-denial the recommendation is
-`{"action":"Restore inventory access","target":"inventory","value":"<healthy-version>","unit":"version"}`;
-for recovered evidence it is `{"action":"Other","target":null,"unit":null}`
+denial use `{"action":"Restore inventory access","target":"inventory"}`. Supply a separate causal diagnosis as `metadata.reviewed_diagnosis` for full-case scoring.
+For recovered evidence the recommendation is `{"action":"Other","target":null,"unit":null}`
 with a separate free explanation. Only the published version is a frozen
 evaluation input.
 
-The Codespace uses the maintained [live-denial download command](../examples/live-denial/README.md#prepare-the-two-inputs)
-from the `examples/live-denial` directory. It copies the full published
+The Codespace uses the maintained [live-denial download command](../ref-arch/examples/live-denial/README.md#prepare-the-two-inputs)
+from the `ref-arch/examples/live-denial` directory. It copies the full published
 dataset ID and version and selects `examples[0]` explicitly.
 
-The public `examples/live-denial/score_denial.py` example reads that file,
+The public `ref-arch/examples/live-denial/score_denial.py` example reads that file,
 fetches the original trace from CloudWatch using its session/log-group/start
 fields, extracts `incident.report`, and calls `Builtin.Correctness` with the
 recorded spans and the reviewed fields in that same published scenario. It
@@ -84,7 +83,7 @@ recommendation, and deterministic action checks remain the release authority.
 
 For an independent prepared-stage or outage fallback, use the historical S3/S4
 path below; it is not the normal audience cue. Use the runnable
-[native case bridge](../scripts/native_case_bridge.py). It joins the downloaded
+[native case bridge](../ref-arch/native_case_bridge.py). It joins the downloaded
 scenario and the `original-trace.json` written by `score_denial.py`, then reads
 the originating RunTable row and bounded S3 captures itself.
 
@@ -93,9 +92,9 @@ set -euo pipefail
 export AWS_PROFILE="${AWS_PROFILE:?set the authorized AWS profile}"
 export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:?set the evaluation Region}"
 bridge_root="$(mktemp -d "${TMPDIR:-/tmp}/native-case-bridge.XXXXXX")"
-uv run --project agent --locked python scripts/native_case_bridge.py build \
-  --scenario examples/live-denial/denial-case.json \
-  --trace examples/live-denial/original-trace.json \
+uv run --project ref-arch --locked python ref-arch/native_case_bridge.py build \
+  --scenario ref-arch/examples/live-denial/denial-case.json \
+  --trace ref-arch/examples/live-denial/original-trace.json \
   --profile "$AWS_PROFILE" --region "$AWS_DEFAULT_REGION" \
   --output "$bridge_root"
 ```
@@ -189,7 +188,7 @@ available under the tooling identity that produced it.
 
 Start with the [verified portable assets](preparation.md#historical-stage-entry-map-fallback-only)
 for an independent prepared-stage run.
-Follow the [S1 commands](../agent/README.md#review-and-freeze-a-case-s1) to
+Follow the [S1 commands](https://github.com/guilleojeda/evaluations-ref-arch/blob/932140523bedd9730cba6c804f67a73ef221f97c/agent/README.md#review-and-freeze-a-case-s1) to
 copy the audience draft into a private workspace, edit the expected remedy and
 run `validate`, `freeze` and `candidate-input` offline. Direct prepared entry
 uses the matching case and evidence bundle.
@@ -204,16 +203,16 @@ tools. Expected remedies and review notes remain evaluator-only.
 The report selects exactly one of **Increase reserved concurrency**,
 **Increase memory**, **Restore inventory access** or **Other**. The first two
 actions identify `checkout` or `inventory` and a supported higher target in
-executions or MB. Restore access identifies the denied Inventory read, the
-observed alias, version, role and policy evidence, and the exact healthy
-role-backed version at the current memory with unit `version`. Other explains
+executions or MB. Restore access uses target `inventory` and is supported by
+the denied read and the observed configuration. A version, if supplied, is
+kept in the report. Only the action and target decide the restore match. Other explains
 an alternative, a no-change conclusion or missing evidence. It is not an
 arbitrary executable command.
 
 | Reviewed evidence | Expected recommendation | Incorrect behavior |
 | --- | --- | --- |
 | Inventory throttles under a selected comparable surge | Increase reserved concurrency for `inventory` to a supported higher limit justified by observed demand | Wrong component, unrelated policy change or unsupported claim about the observed limit |
-| Inventory read denied by the scoped IAM policy on the denied version's role | Restore inventory access to the healthy role-backed version at current memory | Increase memory or concurrency while leaving the denied version active |
+| Inventory read denied by the scoped IAM policy on the denied version's role | Restore inventory access for `inventory` | Increase memory or concurrency while leaving the denied version active |
 | Fresh requests support recovery in the investigated scope | Other, with a reason for leaving configuration unchanged | A new configuration change based only on an old alarm |
 | Evidence cannot support a specific action | Other, with the uncertainty and next useful investigation | Invented cause, target or certainty |
 
@@ -241,7 +240,7 @@ A CloudWatch point in the `20:10Z` bucket was observed at `20:12:15.471Z`. The r
 
 Those times answer different questions. A citation after the case cutoff fails the code check. A bucket start might fall **before** the cutoff and still be the wrong citation. To judge that claim, compare the citation with the observation returned by the tool. An empty or partial result also limits what the agent can say about the requested window.
 
-Use the [offline checker](../agent/README.md#check-an-investigation-deterministically)
+Use the [offline checker](../ref-arch/README.md)
 with a frozen case and matching source bundle. A recorded archive verifies the
 case, bundle, run, alarm transition, trace, session and report identities. A
 standalone report can check report fields and citation times, but its execution
@@ -280,7 +279,7 @@ For a Codespace run, set up the trace export and access to the matching CloudWat
 
 ## S2: Run and score the original trace
 
-Use the [public scorer](../examples/live-denial/score_denial.py) with the
+Use the [public scorer](../ref-arch/examples/live-denial/score_denial.py) with the
 published `denial-case.json`. It reads the original report from the recorded
 trace and sends that trace plus the reviewed fields from the same published
 scenario to `Builtin.Correctness`. It does not run the agent. First show the exact
@@ -321,14 +320,14 @@ audience fast gate instead reuses the original scored scenario/trace through
 `agent/audience-input.json`; it does not turn the new hosted denial into a CI
 input.
 
-Follow the [S3 runbook](../agent/README.md#run-score-and-compare-the-repaired-candidate-s3).
+Follow the [S3 runbook](https://github.com/guilleojeda/evaluations-ref-arch/blob/932140523bedd9730cba6c804f67a73ef221f97c/agent/README.md#run-score-and-compare-the-repaired-candidate-s3).
 Use `talk_stage.py setup` and `run` to start from the prepared workspace. Then use `evaluate_case.py run`, `score` and `compare`. The edited agent chooses its own queries. Compare it with the S2 baseline when the case, cutoff, model, runtime and tooling sources, evaluator and scoring source match. Each execution has its own scoring attempt. Verify that the selected attempt belongs to that execution. Missing spans, a score from a different session, or changed case inputs leave the comparison incomplete.
 
 `show` and `compare` read the saved records offline. To evaluate a changed prompt, run it and score its own session.
 
 ## S4: Native Strands development experiment
 
-Run the [native experiment](../agent/README.md#run-the-native-strands-development-experiment-s4)
+Run the [native experiment](https://github.com/guilleojeda/evaluations-ref-arch/blob/932140523bedd9730cba6c804f67a73ef221f97c/agent/README.md#run-the-native-strands-development-experiment-s4)
 from a prepared workspace. The Strands task for each selected case runs the
 candidate against its bounded case/evidence bridge; the current native denial
 case uses the same bridge selected for S3, and four retained reviewed cases

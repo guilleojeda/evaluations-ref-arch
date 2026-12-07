@@ -40,7 +40,7 @@ from support.prompt_fixture import materialize_faulty_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
-AGENT = ROOT / "agent"
+AGENT = ROOT / "ref-arch"
 sys.path.insert(0, str(AGENT))
 
 from captured_execution import run_captured_case  # noqa: E402
@@ -121,7 +121,7 @@ class S3WorkspaceAcceptance(unittest.TestCase):
             AWS_SHARED_CREDENTIALS_FILE=os.devnull,
         )
         completed = subprocess.run(
-            [sys.executable, "agent/evaluate_case.py", "show", "--run", str(run_dir)],
+            [sys.executable, str(AGENT / "evaluate_case.py"), "show", "--run", str(run_dir)],
             cwd=ROOT,
             env=environment,
             capture_output=True,
@@ -222,7 +222,7 @@ class S3WorkspaceAcceptance(unittest.TestCase):
             self.assertNotEqual(before["identity"][key], after["identity"][key])
 
     def test_prepared_repair_patch_applies_in_a_clean_workspace(self):
-        patch_file = AGENT / "prompts" / "s3-repair.patch"
+        patch_file = ROOT / "agent" / "prompts" / "s3-repair.patch"
         self.assertTrue(patch_file.is_file(), "prepared S3 repair patch is missing")
         checkout = self.root / "prepared-checkout"
         agent_source = materialize_faulty_source(

@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts import native_case_bridge as bridge
+import native_case_bridge as bridge
+from agentcore_evaluation import case_assertions
 from captured_evidence import CapturedEvidenceTools, write_bundle
 from evidence import INVENTORY_FUNCTION
-from scripts.native_case_bridge import (
+from native_case_bridge import (
     BridgeError,
     _merge_sources,
     _native_expectation_document,
@@ -21,6 +23,9 @@ from scripts.native_case_bridge import (
     _scenario,
     _verify_native_recommendation,
 )
+
+
+PUBLIC_EXAMPLE = Path(__file__).resolve().parents[1] / "ref-arch" / "examples" / "inventory-denial"
 
 
 class NativeCaseBridgeTest(unittest.TestCase):
@@ -141,6 +146,7 @@ class NativeCaseBridgeTest(unittest.TestCase):
         }
         origin, sources = _merge_sources(baseline, query)
         self.assertEqual(origin["referenceTime"], "2026-11-26T19:46:31.452Z")
+        self.assertNotIn("resourceScope", origin, "historical captures without a scope stay schema-compatible")
         self.assertEqual(len(sources["logs"]["observations"]), 2)
         self.assertEqual(sources["logs"]["captureWindows"][1]["query"], {"filter": "AccessDenied"})
         self.assertEqual(
@@ -156,6 +162,104 @@ class NativeCaseBridgeTest(unittest.TestCase):
             {"history-narrow"},
         )
         self.assertEqual(_resource(sources["logs"], "inventory"), "inventory")
+
+    def test_merge_sources_preserves_named_scope_for_offline_replay(self) -> None:
+        scope = {
+            "logGroups": {
+                "gateway": "/aws/apigateway/reference-store",
+                "checkout": "/aws/lambda/ReferenceCheckout",
+                "inventory": "/aws/lambda/ReferenceInventoryRead",
+            },
+            "functions": {
+                "checkout": "ReferenceCheckout",
+                "inventory": "ReferenceInventoryRead",
+            },
+            "gatewayName": "reference-store",
+            "apiStage": "test",
+            "inventoryTable": "ReferenceStock",
+            "inventoryRoles": ["ReferenceInventoryHealthy", "ReferenceInventoryDenied"],
+            "inventoryDenyPolicy": "ReferenceInventoryReadDeny",
+        }
+        observed_at = "2026-11-26T19:46:00Z"
+        common = {
+            "scope": ["inventory"],
+            "window": {"start": "2026-11-26T19:40:00Z", "end": observed_at},
+            "observedAt": observed_at,
+            "completeness": "complete",
+            "observations": [],
+        }
+        configuration = {
+            **common,
+            "observations": [{
+                "kind": "lambda",
+                "function": scope["functions"]["inventory"],
+                "MemorySize": 256,
+                "Version": "12",
+                "Role": "ReferenceInventoryHealthy",
+                "observedAt": observed_at,
+            }],
+        }
+        baseline = {
+            "runId": "scoped-run",
+            "alarmArn": "arn:aws:cloudwatch:us-east-1:1:alarm:Scoped",
+            "transitionAt": observed_at,
+            "resourceScope": scope,
+            "observations": {
+                "logs": {**common, "observations": [{"resource": "inventory", "fields": {"error": "AccessDenied"}}]},
+                "metrics": common,
+                "configuration": configuration,
+                "changeHistory": common,
+            },
+        }
+        query = {
+            "runId": baseline["runId"],
+            "alarmArn": baseline["alarmArn"],
+            "transitionAt": baseline["transitionAt"],
+            "resourceScope": copy.deepcopy(scope),
+            "results": [],
+        }
+
+        origin, sources = _merge_sources(baseline, query)
+        self.assertEqual(origin["resourceScope"], scope)
+        bundle_path = Path(self.temp.name) / "scoped-capture.json"
+        write_bundle(bundle_path, origin=origin, sources=sources)
+        tools = CapturedEvidenceTools.load(bundle_path, reference_time=observed_at)
+        result = tools.read_configuration(resource="inventory")
+        self.assertEqual(result["scope"], ["inventory"])
+        self.assertEqual(result["observations"][0]["function"], scope["functions"]["inventory"])
+
+        conflicting = copy.deepcopy(query)
+        conflicting["resourceScope"] = {
+            **scope,
+            "functions": {**scope["functions"], "inventory": "OtherInventory"},
+        }
+        with self.assertRaisesRegex(bridge.BridgeError, "resource scopes disagree"):
+            _merge_sources(baseline, conflicting)
+
+        trace_meta = {
+            "sessionId": "scope-session",
+            "runIds": ["scoped-run"],
+            "alarms": [baseline["alarmArn"]],
+            "transitions": ["2026-11-26T19:46:00.000Z"],
+        }
+        run_record = {
+            "runId": "scoped-run",
+            "runtimeSessionId": "scope-session",
+            "pk": baseline["alarmArn"],
+            "sk": "2026-11-26T19:46:00.000Z",
+            "alarmArn": baseline["alarmArn"],
+            "resourceScope": copy.deepcopy(scope),
+            "captureRef": {
+                "bucket": "evidence",
+                "baselineKey": "baseline.json",
+                "queryResultsKey": "query-results.json",
+                "resourceScope": copy.deepcopy(scope),
+            },
+        }
+        self.assertEqual(_run_record(run_record, trace_meta)["resourceScope"], scope)
+        run_record["captureRef"]["resourceScope"]["functions"]["inventory"] = "OtherInventory"
+        with self.assertRaisesRegex(bridge.BridgeError, "resource scopes disagree"):
+            _run_record(run_record, trace_meta)
 
     def test_narrow_metric_capture_keeps_earlier_metric_metadata_for_replay(self) -> None:
         def metric_entry(name: str, query_id: str) -> dict[str, object]:
@@ -277,40 +381,173 @@ class NativeCaseBridgeTest(unittest.TestCase):
         with self.assertRaisesRegex(BridgeError, "session ID"):
             _run_record(foreign, trace_meta)
 
-    def test_native_typed_recommendation_is_the_canonical_expectation_source(self) -> None:
+    def test_native_and_reviewed_recommendations_verify_the_same_primary_action(self) -> None:
         scenario = json.loads(self.scenario_path.read_text(encoding="utf-8"))
         scenario["metadata"]["expected_recommendation"] = {
-            "action": "Restore inventory access",
-            "target": "inventory",
-            "value": "75",
-            "unit": "version",
+            "action": "Restore inventory access", "target": "inventory",
         }
-        document, resource, _ = _native_expectation_document(scenario)
-        self.assertEqual(resource, "inventory")
-        self.assertEqual(
-            document["expectations"]["admissibleRecommendations"][0]["value"],
-            "75",
+        with self.assertRaisesRegex(BridgeError, "does not match"):
+            _verify_native_recommendation(
+                scenario,
+                {
+                    "admissibleRecommendations": [
+                        {"action": "Increase memory", "target": "inventory", "value": 512, "unit": "MB"}
+                    ]
+                },
+            )
+        for native, reviewed in (
+            (
+                {"action": "Restore inventory access", "target": "inventory"},
+                {"action": "Restore inventory access", "target": "inventory", "value": "999", "unit": "version"},
+            ),
+            (
+                {"action": "Restore inventory access", "target": "inventory", "value": "75", "unit": "version"},
+                {"action": "Restore inventory access", "target": "inventory"},
+            ),
+        ):
+            with self.subTest(native=native, reviewed=reviewed):
+                scenario["metadata"]["expected_recommendation"] = native
+                _verify_native_recommendation(
+                    scenario,
+                    {"admissibleRecommendations": [reviewed]},
+                )
+
+    def test_native_bridge_requires_a_separate_reviewed_diagnosis(self) -> None:
+        scenario = json.loads(self.scenario_path.read_text(encoding="utf-8"))
+        scenario["metadata"]["expected_recommendation"] = {
+            "action": "Restore inventory access", "target": "inventory",
+            "value": "75", "unit": "version",
+        }
+        with self.assertRaisesRegex(BridgeError, "reviewed.*diagnosis"):
+            _native_expectation_document(scenario)
+
+    def test_real_bridge_build_freezes_both_expected_restore_shapes_and_public_task(self) -> None:
+        """Exercise the production bridge through its real freeze/candidate boundary."""
+
+        from deterministic_checks import check_report
+        from reviewed_cases import load_frozen_case
+
+        source_dir = Path(self.temp.name)
+        evidence_path = PUBLIC_EXAMPLE / "evidence.json"
+        origin = json.loads(evidence_path.read_text(encoding="utf-8"))["origin"]
+        trace_path = source_dir / "original-trace.json"
+        trace_path.write_text(
+            json.dumps(
+                {
+                    "spans": [
+                        {
+                            "traceId": "public-synthetic-trace",
+                            "spanId": "public-synthetic-span",
+                            "attributes": {
+                                "session.id": "public-synthetic-session",
+                                "incident.run_id": origin["runId"],
+                                "incident.alarm_arn": origin["alarmArn"],
+                                "incident.transition_at": origin["transitionAt"],
+                            },
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
         )
-        self.assertEqual(
-            document["expectations"]["diagnosis"],
-            scenario["turns"][0]["expected_response"],
+        reviewed_diagnosis = (
+            "The active Inventory read policy denied GetItem at the cutoff; the same-memory healthy release is available."
         )
-        mismatched = {
-            **document["expectations"],
-            "admissibleRecommendations": [
+        expected_response = "Restore Inventory access using the reviewed native answer."
+        for index, expected in enumerate(
+            (
+                {"action": "Restore inventory access", "target": "inventory"},
                 {
                     "action": "Restore inventory access",
                     "target": "inventory",
-                    "value": "76",
+                    "value": "75",
                     "unit": "version",
-                }
-            ],
-        }
-        with self.assertRaisesRegex(BridgeError, "does not match"):
-            _verify_native_recommendation(scenario, mismatched)
+                },
+            )
+        ):
+            with self.subTest(expected=expected):
+                scenario_path = source_dir / f"scenario-{index}.json"
+                output = source_dir / f"bridge-{index}"
+                scenario_path.write_text(
+                    json.dumps(
+                        {
+                            "scenario_id": f"public-synthetic-{index}",
+                            "metadata": {
+                                "generation_id": "public-generation",
+                                "reviewed_diagnosis": reviewed_diagnosis,
+                                "expected_recommendation": expected,
+                                "source": {
+                                    "trace_id": "public-synthetic-trace",
+                                    "session_id": "public-synthetic-session",
+                                },
+                            },
+                            "turns": [{
+                                "input": "Alarm: PublicInventoryDenied\nState: ALARM",
+                                "expected_response": expected_response,
+                            }],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                args = argparse.Namespace(
+                    scenario=scenario_path,
+                    trace=trace_path,
+                    output=output,
+                    bundle=evidence_path,
+                    baseline=None,
+                    query_results=None,
+                    run_record=None,
+                    run_table="unused",
+                    profile=None,
+                    region="us-east-1",
+                    reviewed_at=None,
+                    affected_service=None,
+                )
+                result = bridge.build(args)
+                self.assertEqual("ready", result["status"])
+                frozen_path = output / "case.frozen.json"
+                loaded = load_frozen_case(frozen_path, output / "captured-bundle.json")
+                self.assertEqual(
+                    loaded["case"]["task"],
+                    json.loads((output / "candidate-input.json").read_text(encoding="utf-8")),
+                )
+                self.assertEqual(reviewed_diagnosis, loaded["case"]["expectations"]["diagnosis"])
+                actual_expectation = loaded["case"]["expectations"]["admissibleRecommendations"][0]
+                self.assertEqual("Restore inventory access", actual_expectation["action"])
+                self.assertEqual("inventory", actual_expectation["target"])
+                if actual_expectation.get("value") is not None:
+                    self.assertEqual(expected, actual_expectation)
+                else:
+                    self.assertIsNone(actual_expectation.get("unit"))
+
+                assertions = case_assertions(loaded)
+                rendered_assertions = "\n".join(assertions)
+                self.assertIn(reviewed_diagnosis, rendered_assertions)
+                self.assertNotIn(expected_response, rendered_assertions)
+                self.assertNotIn("Any Inventory version is acceptable", rendered_assertions)
+
+                for actual in (
+                    {"action": "Restore inventory access", "target": "inventory"},
+                    {"action": "Restore inventory access", "target": "inventory", "value": None, "unit": None},
+                    {"action": "Restore inventory access", "target": "inventory", "value": "75", "unit": "version"},
+                    {"action": "Restore inventory access", "target": "inventory", "value": "999", "unit": "version"},
+                    {"action": "Increase memory", "target": "inventory", "value": 512, "unit": "MB"},
+                ):
+                    report = json.loads((PUBLIC_EXAMPLE / "report.json").read_text(encoding="utf-8"))
+                    report["recommendation"] = actual
+                    result = check_report(report, loaded)
+                    findings = result["findings"]
+                    if actual["action"] == "Restore inventory access":
+                        self.assertEqual("pass", findings["action"]["verdict"])
+                        self.assertEqual("pass", findings["target"]["verdict"])
+                        self.assertEqual("pass", findings["target_value"]["verdict"])
+                    else:
+                        self.assertEqual("fail", findings["action"]["verdict"])
+                        self.assertEqual("pass", findings["target"]["verdict"])
+                        self.assertEqual("fail", findings["target_value"]["verdict"])
 
     def test_exact_native_response_stays_in_frozen_evaluator_input_only(self) -> None:
-        case = json.loads(Path("examples/inventory-denial/case.json").read_text(encoding="utf-8"))
+        case = json.loads((PUBLIC_EXAMPLE / "case.json").read_text(encoding="utf-8"))
         expected_response = "Exact audience wording: preserve the recovered access policy."
         case["expectations"]["diagnosis"] = expected_response
         case_path = Path(self.temp.name) / "case.json"
@@ -318,13 +555,13 @@ class NativeCaseBridgeTest(unittest.TestCase):
         case_path.write_text(json.dumps(case), encoding="utf-8")
         bridge.freeze_case(
             case_path,
-            Path("examples/inventory-denial/evidence.json"),
+            PUBLIC_EXAMPLE / "evidence.json",
             frozen_path,
         )
         frozen = json.loads(frozen_path.read_text(encoding="utf-8"))
         candidate = bridge.candidate_input(
             frozen_path,
-            Path("examples/inventory-denial/evidence.json"),
+            PUBLIC_EXAMPLE / "evidence.json",
         )
         self.assertEqual(frozen["case"]["expectations"]["diagnosis"], expected_response)
         self.assertNotIn(expected_response, json.dumps(candidate, ensure_ascii=False))
@@ -340,6 +577,9 @@ class NativeCaseBridgeTest(unittest.TestCase):
             "value": "75",
             "unit": "version",
         }
+        scenario["metadata"]["reviewed_diagnosis"] = (
+            "The active Inventory role denied GetItem at the reviewed cutoff."
+        )
         self.scenario_path.write_text(json.dumps(scenario), encoding="utf-8")
         bundle_path = source_dir / "bundle.json"
         source_window = {
@@ -414,6 +654,19 @@ class NativeCaseBridgeTest(unittest.TestCase):
         result = run_success()
 
         self.assertEqual(result["status"], "ready")
+        generated_case = json.loads((args.output / "case.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            scenario["metadata"]["reviewed_diagnosis"],
+            generated_case["expectations"]["diagnosis"],
+        )
+        self.assertNotIn(
+            scenario["turns"][0]["expected_response"],
+            generated_case["expectations"]["diagnosis"],
+        )
+        self.assertNotIn(
+            "Any Inventory version is acceptable",
+            json.dumps(generated_case["expectations"], ensure_ascii=False),
+        )
         self.assertTrue(result["caseId"].startswith("native.inventory."))
         self.assertNotIn("synthetic-trace", result["caseId"])
         self.assertTrue((args.output / "bridge-manifest.json").is_file())

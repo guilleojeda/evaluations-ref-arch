@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-AGENT_DIR = Path(__file__).resolve().parents[1] / "agent"
+AGENT_DIR = Path(__file__).resolve().parents[1] / "ref-arch"
 if str(AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(AGENT_DIR))
 

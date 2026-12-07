@@ -46,9 +46,9 @@ class NativePackagedExporter(unittest.TestCase):
                 "OTEL_LOGS_EXPORTER": "none",
                 "OTEL_METRICS_EXPORTER": "none",
                 "OTEL_TRACES_SAMPLER": "always_on",
-                "PYTHONPATH": str(ROOT / "agent"),
+                "PYTHONPATH": str(ROOT / "ref-arch"),
                 "PHASE20_RUNTIME_ZIP": str(ROOT / ".artifacts/agent/runtime.zip"),
-                "PHASE20_AGENT_ROOT": str(ROOT / "agent"),
+                "PHASE20_AGENT_ROOT": str(ROOT / "ref-arch"),
             }
         )
         script = r'''
@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory(prefix="phase20-package-exporter-") as temporar
                 "run",
                 "--offline",
                 "--project",
-                "agent",
+                "ref-arch",
                 "--locked",
                 "opentelemetry-instrument",
                 sys.executable,
@@ -175,9 +175,9 @@ with tempfile.TemporaryDirectory(prefix="phase20-package-exporter-") as temporar
                 "OTEL_LOGS_EXPORTER": "none",
                 "OTEL_METRICS_EXPORTER": "none",
                 "OTEL_TRACES_SAMPLER": "always_on",
-                "PYTHONPATH": f"{ROOT / 'agent'}:{ROOT / 'tests'}",
+                "PYTHONPATH": f"{ROOT / 'ref-arch'}:{ROOT / 'tests'}",
                 "PHASE20_RUNTIME_ZIP": str(ROOT / ".artifacts/agent/runtime.zip"),
-                "PHASE20_AGENT_ROOT": str(ROOT / "agent"),
+                "PHASE20_AGENT_ROOT": str(ROOT / "ref-arch"),
                 "PHASE20_CASE_PATH": str(fixture.case_paths["denial"]),
                 "PHASE20_BUNDLE_PATH": str(fixture.bundle),
                 "PHASE20_TEST_OUTPUT": "phase20-package-child.json",
@@ -370,7 +370,7 @@ assert record["identity"]["runtimeOrigin"]["moduleOrigins"]["strands"]["loaded"]
 '''
             result = subprocess.run(
                 [
-                    "uv", "run", "--offline", "--project", "agent", "--locked",
+                "uv", "run", "--offline", "--project", "ref-arch", "--locked",
                     "opentelemetry-instrument", sys.executable, "-c", script,
                 ],
                 cwd=ROOT,

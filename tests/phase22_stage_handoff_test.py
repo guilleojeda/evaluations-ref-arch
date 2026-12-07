@@ -43,7 +43,7 @@ from phase18_strands_experiment_test import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-AGENT = ROOT / "agent"
+AGENT = ROOT / "ref-arch"
 if str(AGENT) not in sys.path:
     sys.path.insert(0, str(AGENT))
 import captured_execution

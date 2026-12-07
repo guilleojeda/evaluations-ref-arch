@@ -4,11 +4,11 @@ The checkout app, failure controller, and operations agent have separate AWS CDK
 
 ## Local development
 
-Use the Node.js version in [`.nvmrc`](../.nvmrc) and the Python and uv versions in [`agent/pyproject.toml`](../agent/pyproject.toml). From the repository root, install the locked dependencies and build either web interface without AWS credentials.
+Use the Node.js version in [`.nvmrc`](../.nvmrc) and the Python and uv versions in [`ref-arch/pyproject.toml`](../ref-arch/pyproject.toml). From the repository root, install the locked dependencies and build either web interface without AWS credentials.
 
 ```sh
 npm ci
-uv sync --project agent --locked
+uv sync --project ref-arch --locked
 npm run build --workspace app
 npm run build --workspace controller
 ```
@@ -17,7 +17,7 @@ The two builds write static assets under `.artifacts/app/web/` and `.artifacts/c
 
 - **Storefront.** For a working local checkout, set `APP_API_URL` to the direct API origin from the deployed app stack, then run `npm run dev --workspace app`. Vite proxies the business routes to that origin. Enter the presenter credential in the local storefront.
 - **Controller.** Run `npm run dev --workspace controller` to preview the sign-in page. Its Vite server serves frontend files only. Sign-in, state, and commands require the hosted controller, where the page and its authenticated `/api/*` routes share the same origin.
-- **Agent.** Run `uv run --project agent --locked python agent/main.py` for the local Runtime entry point. Its `/ping` route supports a health check. Follow the [agent instructions](../agent/README.md#local-health-and-invalid-event-smoke) for the invalid-event and package checks.
+- **Agent.** Run `uv run --project ref-arch --locked python ref-arch/main.py` for the local Runtime entry point. Its `/ping` route supports a health check. Follow the [agent instructions](../ref-arch/README.md) for the invalid-event and package checks.
 
 For a deployment outside the talk account, start with the [own-account adaptation checklist](../infrastructure/bootstrap/README.md#own-account-adaptation-checklist).
 
@@ -206,7 +206,7 @@ The controller's HTTP and worker roles retain read-only access to the fixed faul
 
 The Runtime's `lambda:ListVersionsByFunction` grant covers the exact Inventory function. It complements the existing qualified configuration and role reads. Apply the checked [administrator bootstrap policy](../infrastructure/bootstrap/README.md#1-provision-the-scoped-execution-policy) before publishing an agent that uses this grant. Verify the effective Runtime role and its permissions boundary.
 
-Use the [agent capture commands](../agent/README.md#export-and-query-captured-evidence) to save ordinary evidence while the relevant configuration is still observable. Store exports with the demo's private evidence. Query a saved bundle locally with its explicit reference time.
+Use the [agent capture commands](../ref-arch/README.md) to save ordinary evidence while the relevant configuration is still observable. Store exports with the demo's private evidence. Query a saved bundle locally with its explicit reference time.
 
 ## Capacity surge and native metric reader
 

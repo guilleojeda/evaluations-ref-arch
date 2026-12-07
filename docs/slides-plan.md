@@ -69,7 +69,7 @@ the published version. Make clear that a draft is not yet the frozen download.
 
 ### Dataset to Codespace
 
-In the `live-denial` folder, use the maintained [download and score command](../examples/live-denial/README.md#prepare-the-two-inputs)
+In the `live-denial` folder, use the maintained [download and score command](../ref-arch/examples/live-denial/README.md#prepare-the-two-inputs)
 with the full dataset ID and published version. It selects `examples[0]` and
 uses the locked scorer.
 
@@ -114,7 +114,7 @@ the pre-qualified live endpoint and the fast CI gate. If the fallback is used,
 label it prepared or recorded and never imply that the current audience edit
 ran.
 
-The [native case bridge](../scripts/native_case_bridge.py) and its S3/S4
+The [native case bridge](../ref-arch/native_case_bridge.py) and its S3/S4
 artifacts are recovery material only. They are not the direct mapping shown in
 the normal route and must not replace the one fresh native Strands report. The
 normal route keeps the published alarm in `Case.input`, the authored

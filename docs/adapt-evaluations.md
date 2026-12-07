@@ -1,82 +1,148 @@
-# Test a prompt change before deployment
+# Adapt the evaluation to your agent
 
-Start with one decision you want your agent to get right. In this example, the agent identified an Inventory access denial but recommended more memory. The developer wanted it to recommend restoring access to the healthy Inventory version at the same memory.
+Start with one decision that must be correct. The maintained Inventory example
+uses an access denial: the expected primary action is to restore Inventory
+access, not to increase memory while the denial remains.
 
-## Score the answer you already have
+## Score a saved report first
 
-In AgentCore, open the investigation trace and create a Fixed scenario. Write the expected response in `turns[0].expected_response`. Also write the exact expected action, target, value and unit in `metadata.expected_recommendation`. Read the healthy version from this incident's configuration. Publish the dataset version, then download your scenario into `denial-case.json`.
+Run the included pair before changing inputs. The checker is offline and uses
+the reference project selected explicitly by `--project ref-arch`:
 
-Run `score_denial.py` in the same folder. It fetches the trace identified by the scenario, saves it as `original-trace.json`, and submits the recorded interaction to AgentCore's `Builtin.Correctness`. Open the scored recommendation and compare it with the expected one. [Download and score your case](../examples/live-denial/README.md#prepare-the-two-inputs)
-
-## Generate a new answer from the same inputs
-
-Open `examples/live-denial/strands_denial.py`. The published scenario maps directly to a native Strands Evaluations case.
-
-```python
-case = Case(
-    name=scenario["scenario_id"],
-    input=scenario["turns"][0]["input"],
-    expected_output=scenario["metadata"]["expected_recommendation"],
-)
+```sh
+uv run --offline --project ref-arch --locked python \
+  ref-arch/examples/inventory-denial/run.py
+uv run --offline --project ref-arch --locked python \
+  ref-arch/examples/inventory-denial/run.py \
+  --report ref-arch/examples/inventory-denial/report-memory-regression.json
 ```
 
-The alarm text is the case input. The agent had also seen evidence when it made its original decision. To give both prompts that evidence, the example selects the last `chat` span for the scenario's trace, checks its session and confirms that this call produced the original structured report. It reads the preceding assistant messages and returned observations in order. The saved answer is the separate `gen_ai.choice` event. The code leaves out that event, the original system prompt and the provider-signed reasoning blocks.
+The passing report recommends:
 
-Read `generate_recommendation` in the same file. It calls `investigation.create_agent`, the constructor used by the deployed application. That constructor reads the current `SYSTEM_PROMPT` and sets the model and report schema. The test gives the agent the alarm and recorded conversation through `agent(messages, ...)`. Because the investigation has reached its report-writing step, the test gives it zero new data sources. It returns the newly generated `recommendation` as the experiment output. The expected recommendation goes only to the evaluator. [Native Strands example](../examples/live-denial/strands_denial.py) and [application constructor](../agent/investigation.py)
-
-From a repository checkout with your authorized Bedrock credentials, run the file from the directory containing both inputs.
-
-```bash
-cd examples/live-denial
-PYTHONPATH="$(cd ../../agent && pwd)" uv run --project ../../agent --locked python -u strands_denial.py
+```json
+{"action":"Restore inventory access","target":"inventory"}
 ```
 
-Read the expected action and the fresh actual action. Edit the recommendation rule in `agent/prompt.py`, save, and run the identical command again. Strands' native `Equals()` compares the resulting action dictionary, including the target version. A completed wrong recommendation returns exit 1; a correct action returns exit 0; a missing input or missing report is incomplete and returns exit 2. Fresh model runs are observations, not guaranteed outcomes: the recorded opening trace and earlier local/CI runs showed 512 MB/FAIL, while a later fresh named Codespace run with the unchanged prompt returned the reviewed version/PASS. The three-sentence repair passed all observed contexts, but one pair that passes on both prompts does not establish improvement.
+The action-only restore contract is deliberate. A legacy report can carry a
+canonical decimal version and `unit: "version"`; the shared
+`investigation.restore_action_projection` removes that optional detail for the
+action comparison and keeps it in the raw report. Memory recommendations still
+require their integer MB value. A missing or malformed report is incomplete.
 
-In the talk the presenter makes that edit. The later hosted demonstration triggers a new alarm, so you can see the deployed agent conduct a whole investigation after testing the prompt change in the IDE.
+The saved-report path can verify report structure, assessment, action, target,
+target value, and citation timing. It cannot establish source scope or an
+operator boundary without an execution trace, so those findings remain
+`INCOMPLETE`.
 
-## Run the same test on the next push
+## Create a reviewed case and trace
 
-The CI job needs the same scenario and trace bytes as the IDE. In this project those two files stay private. Git stores the archive location and its digests in `agent/audience-input.json`. The file hashes let you verify that the job read the incident you selected.
+For a real case, create a fixed AgentCore scenario from the completed
+investigation trace. Do not publish expected response or expected trajectory as
+part of the original candidate interaction. Before publishing, add:
 
-From the repository root, prepare the two-file archive. Set the two input paths to the files you scored. The example below uses the ordinary repository location.
+- `turns[0].expected_response`: authored prose for the built-in correctness
+  judge;
+- `metadata.expected_recommendation`: the typed primary action for deterministic
+  and native checks;
+- `metadata.source.trace_id` and `metadata.source.session_id`: the exact trace
+  and session that produced the candidate report.
 
-```bash
-case_dir=examples/live-denial
-gate_dir="$(mktemp -d)"
-bucket="$(jq -er .bucket agent/audience-input.json)"
-python3 scripts/prepare_audience_gate.py prepare \
-  --scenario "$case_dir/denial-case.json" --trace "$case_dir/original-trace.json" \
-  --bucket "$bucket" --output-dir "$gate_dir"
-tar -tzf "$gate_dir/staging.tar.gz"
-jq '{scenarioSha256, traceSha256}' "$gate_dir/audience-input.json"
-python3 scripts/prepare_audience_gate.py verify \
-  --archive "$gate_dir/staging.tar.gz" --pointer "$gate_dir/audience-input.json"
+Keep the authored prose and effective judge reference separate. For a restore
+case, the effective reference says that the version is optional and irrelevant
+to the action verdict. For a recovered case, use `Other` with null target and
+unit in the reviewed expectation and require a non-empty explanation in a
+candidate report.
+
+The trace file must contain only spans for the selected trace. Its selected
+final `chat` span must carry the source session and one `gen_ai.choice` event
+containing `InvestigationReport`. The old answer in that choice authenticates
+the trace; it is not candidate output for the fresh run. The public fixture is
+ready to copy:
+
+```sh
+cp ref-arch/examples/inventory-denial/scenario.json my-scenario.json
+cp ref-arch/examples/inventory-denial/decision-trace.json my-decision-trace.json
 ```
 
-The archive contains the two original files, a manifest and their checksums. For this project's authorized presenter, the following command prints the exact S3 upload. Inspect and execute the printed command, then copy the pointer into the checkout that will be pushed.
+Give the copy a new scenario ID, update `metadata.source` to the matching
+trace/session, and replace the task and history with the exact pair. Do not put
+the expected response, system prompt, signed reasoning, or original answer in
+the messages sent to the fresh model.
 
-```bash
-python3 scripts/prepare_audience_gate.py publish-command \
-  --archive "$gate_dir/staging.tar.gz" --pointer "$gate_dir/audience-input.json" \
-  --profile reinvent-2026-talk --region us-east-1 | jq -r .publishCommand
+## Run the native decision
+
+The native example constructs the same agent used by the runtime. It passes the
+alarm and public assistant/tool history to one bounded invocation, while a
+provider with no tools prevents new operational reads. Each run creates fresh
+provider and callback state. It ends the replay with a short final-decision cue
+so the model writes the report instead of attempting another read. The expected
+action goes only to native `Equals`.
+
+```sh
+result_dir="$(mktemp -d)"
+uv run --project ref-arch --locked python \
+  ref-arch/examples/live-denial/strands_denial.py \
+  --scenario my-scenario.json \
+  --trace my-decision-trace.json \
+  --result "$result_dir/strands-result.json"
 ```
 
-```bash
-cp "$gate_dir/audience-input.json" agent/audience-input.json
-git diff -- agent/prompt.py agent/audience-input.json
+The command prints scenario and trace digests, prompt identity, projected
+expected and actual actions, native `Equals`, and the independent exact-action
+verdict. Exit `0` means a completed match, `1` a completed wrong action, and
+`2` incomplete input, model, or evaluator output. Use a new result path for
+each attempt. A completed result is not rerun as an outer retry.
+
+The model and evaluator are intentionally separate. A managed judge can return
+an advisory label that differs from the deterministic action verdict. Preserve
+both results and their explanations; do not rewrite the action result from the
+judge label.
+
+## Score the original trace
+
+For a published AgentCore case, run the [original-trace scorer](../ref-arch/examples/live-denial/README.md#prepare-the-two-inputs)
+from a directory containing the downloaded scenario:
+
+```sh
+cd ref-arch/examples/live-denial
+aws bedrock-agentcore-control list-dataset-examples \
+  --dataset-id "$DATASET_ID" --dataset-version "$DATASET_VERSION" \
+  --query 'examples[0]' --output json > denial-case.json
+uv run --project ../.. --locked python -u score_denial.py
 ```
 
-In the demo, the participant pushes the prompt regression and the selected pointer to `demo-deploy`. Open the **Gate audience case (fast exact action)** job for that commit. It downloads and verifies the private archive, runs the same Python example on the checked-out agent, and shows the fresh expected/actual row. A wrong action or an incomplete run blocks publication; a passing result allows the checked Runtime ZIP to proceed through its standing four-case qualification and protected review. Read the participant run as it actually resolves. If it passes or remains pending, show the earlier verified CI rejection as earlier evidence, not as the current run. [Deployment workflow](../.github/workflows/deploy.yml)
+The scorer fetches the exact source trace, writes `original-trace.json`, reads
+the completed `incident.report`, and calls `Builtin.Correctness` once for that
+recorded interaction. It never invokes the investigating agent. The saved
+`original-score.json` keeps the authored expected prose, effective judge
+reference, raw actual recommendation, built-in score, and independent exact
+action result. A missing report or a report from another trace is incomplete
+before managed scoring.
 
-## Try an example without AWS access
+## Use the same case in CI
 
-The repository also includes a synthetic Inventory case you can run offline. From its root:
+CI must use the exact scenario and trace bytes used locally. Keep private input
+archives outside Git and bind their SHA-256 values in the CI pointer. The
+public workflow runs only the credential-free saved-report checks. The trusted
+release workflow consumes private reviewed inputs and has its own AWS and
+publication controls.
 
-```bash
-uv run --project agent --locked python examples/inventory-denial/native.py
-uv run --project agent --locked python examples/inventory-denial/native.py \
-  --report examples/inventory-denial/report-memory-regression.json
+At minimum, a local archive should contain the two files and a manifest:
+
+```sh
+sha256sum my-scenario.json my-decision-trace.json
 ```
 
-The first report passes the six report checks. In the second, the target is still Inventory, but the action and target value fail. These commands let you inspect how the evaluator works on saved reports. The live example above invokes the agent. [Offline example](../examples/inventory-denial/native.py)
+The fast decision should reject a completed primary memory recommendation,
+pass an action-only restore, and report a missing or mismatched pair as
+incomplete. A passing native run is evidence for that exact prompt, case,
+trace, model, and receipt; it does not qualify a package or publish an
+endpoint.
+
+## Full qualification
+
+The protected release path additionally needs the checked Runtime package,
+reviewed denial and recovery cases, matching captured sources, pinned judge and
+telemetry, and the release manifest. Follow the talk's private preparation and
+deployment material for those inputs. The standalone public commands above do
+not require or discover any of them.

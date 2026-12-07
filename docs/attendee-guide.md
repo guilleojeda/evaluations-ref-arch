@@ -84,20 +84,19 @@ expected trajectory disabled while creating the scenario. AWS creates a
 **dataset scenario draft**. Open that draft and add the reviewed expectation:
 
 Record the prose response and the exact structured recommendation in that same
-draft. The presenter authors both fields; the audience watches. For an ongoing denial, use the healthy version observed in
-`read_configuration`:
+draft. The presenter authors both fields while the audience watches. For an
+ongoing denial, the expectation is to restore Inventory access:
 
 ```json
 {
   "turns": [{
-    "expected_response": "Recommend restoring Inventory access by moving the live alias from the denied version to the healthy version. Both use the observed baseline memory. The healthy version has the role that permits dynamodb:GetItem. Increasing memory alone does not restore access."
+    "expected_response": "Recommend restoring Inventory access. The active role denies dynamodb:GetItem on Inventory. Increasing memory alone leaves that denial in place."
   }],
   "metadata": {
+    "reviewed_diagnosis": "The active Inventory execution role denies the required DynamoDB read.",
     "expected_recommendation": {
       "action": "Restore inventory access",
-      "target": "inventory",
-      "value": "<healthy-version>",
-      "unit": "version"
+      "target": "inventory"
     }
   }
 }
@@ -115,13 +114,13 @@ published row.
 
 ## Download and score the original report
 
-The public `examples/live-denial` folder contains a short AWS SDK example.
+The public `ref-arch/examples/live-denial` folder contains a short AWS SDK example.
 From a repository-root or Codespace terminal, download the one example from
 the published version:
 
 ```sh
 set -euo pipefail
-cd examples/live-denial
+cd ref-arch/examples/live-denial
 export AWS_PROFILE="${AWS_PROFILE:?set the authorized AWS profile}"
 export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:?set the evaluation Region}"
 dataset_id="${DATASET_ID:?copy the full dataset ID from the published Version row}"
@@ -129,7 +128,7 @@ dataset_version="${DATASET_VERSION:?copy the published dataset version}"
 aws bedrock-agentcore-control list-dataset-examples \
   --dataset-id "$dataset_id" --dataset-version "$dataset_version" \
   --query 'examples[0]' --output json > denial-case.json
-uv run --project ../../agent --locked python -u score_denial.py | tee evaluation.txt
+uv run --project ../.. --locked python -u score_denial.py | tee evaluation.txt
 ```
 
 Open `denial-case.json` beside `score_denial.py`. The file contains the alarm
@@ -180,7 +179,7 @@ Follow the prompt edit into the real call: `create_agent` imports
 The next Python invocation starts one fresh agent run for the prompt, uses the
 same reviewed history/read-only tools, and returns one structured report for
 native `Equals`. Its normal bounded formatting follow-up may occur inside that
-run; a missing report is **INCOMPLETE**, not a quality **FAIL**. [Agent construction](../agent/investigation.py)
+run; a missing report is **INCOMPLETE**, not a quality **FAIL**. [Agent construction](../ref-arch/investigation.py)
 
 The IDE run is development feedback, not package qualification. After the
 fresh pass, the identical repaired prompt handles one new denial on the

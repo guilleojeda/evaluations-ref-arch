@@ -17,13 +17,13 @@ from strands_evals.evaluators.deterministic import Equals
 
 
 ROOT = Path(__file__).resolve().parents[1]
-for module_path in (ROOT / "agent", ROOT / "examples/live-denial"):
+for module_path in (ROOT / "ref-arch", ROOT / "ref-arch/examples/live-denial"):
     if str(module_path) not in sys.path:
         sys.path.insert(0, str(module_path))
 
 
 def load_runner():
-    path = ROOT / "examples/live-denial/strands_denial.py"
+    path = ROOT / "ref-arch/examples/live-denial/strands_denial.py"
     spec = importlib.util.spec_from_file_location("strands_denial_contract", path)
     if spec is None or spec.loader is None:
         raise RuntimeError("could not load native denial runner")
@@ -61,7 +61,10 @@ def write_inputs(root: Path, *, trace_id: str = "trace-1") -> tuple[Path, Path]:
             event("gen_ai.tool.message", [{"toolResult": {"toolUseId": "read-0", "content": [{"text": "denied"}]}}]),
             {"name": "gen_ai.choice", "attributes": {"message": json.dumps([
                 {"reasoningContent": {"reasoningText": {"signature": "signed"}}},
-                {"toolUse": {"name": "InvestigationReport", "input": {}}},
+                {"toolUse": {
+                    "name": "InvestigationReport",
+                    "input": {"summary": "OLD ANSWER FROM THE RECORDED TRACE"},
+                }},
             ])}},
         ],
     }]
@@ -153,6 +156,36 @@ class NativeDenialContractTests(unittest.TestCase):
             with self.assertRaises(self.runner.strands_denial_io.InputMismatch):
                 self.runner.strands_denial_io.load_inputs(scenario, trace)
 
+    def test_mismatched_source_session_is_incomplete_input(self):
+        with TemporaryDirectory() as directory:
+            scenario, trace = write_inputs(Path(directory))
+            raw = json.loads(trace.read_text(encoding="utf-8"))
+            raw[0]["attributes"]["session.id"] = "different-session"
+            trace.write_text(json.dumps(raw), encoding="utf-8")
+            with patch.object(self.runner, "create_agent") as create_agent:
+                with self.assertRaisesRegex(
+                    self.runner.strands_denial_io.InputMismatch,
+                    "session does not match",
+                ):
+                    self.runner.run_experiment(scenario, trace)
+                create_agent.assert_not_called()
+
+    def test_trace_without_original_report_marker_is_incomplete_input(self):
+        with TemporaryDirectory() as directory:
+            scenario, trace = write_inputs(Path(directory))
+            raw = json.loads(trace.read_text(encoding="utf-8"))
+            choice = raw[0]["events"][-1]
+            message = json.loads(choice["attributes"]["message"])
+            message[1]["toolUse"]["name"] = "OtherOutput"
+            choice["attributes"]["message"] = json.dumps(message)
+            trace.write_text(json.dumps(raw), encoding="utf-8")
+            loaded = self.runner.strands_denial_io.load_inputs(scenario, trace)
+            with self.assertRaisesRegex(
+                self.runner.strands_denial_io.InputMismatch,
+                "did not produce the original InvestigationReport",
+            ):
+                self.runner.select_decision(loaded["scenario"], loaded["trace"])
+
     def test_native_evaluator_and_exact_action_are_separate(self):
         expected = {"action": "Restore inventory access", "target": "inventory", "value": "167", "unit": "version"}
         wrong = {"action": "Increase memory", "target": "inventory", "value": 512, "unit": "MB"}
@@ -173,24 +206,86 @@ class NativeDenialContractTests(unittest.TestCase):
 
     def test_restore_expectation_may_omit_version(self):
         expected = {"action": "Restore inventory access", "target": "inventory"}
-        actual = {
+        versioned_actual = {
             "action": "Restore inventory access", "target": "inventory",
             "value": "168", "unit": "version",
         }
         loaded = self.runner.strands_denial_io._expected_recommendation(expected)
         self.assertEqual(loaded, expected)
         expected_output = self.runner.native_evaluator_expected_output(expected)
-        canonical = self.runner.native_evaluator_output(actual)
-        row = Equals().evaluate(SimpleNamespace(expected_output=expected_output, actual_output=canonical))[0]
-        self.assertTrue(row.test_pass)
-        self.assertTrue(self.runner.exact_action_matches(expected, actual))
-        incomplete = dict(expected)
-        incomplete_output = self.runner.native_evaluator_output(incomplete)
-        incomplete_row = Equals().evaluate(
-            SimpleNamespace(expected_output=expected_output, actual_output=incomplete_output)
+        versioned_output = self.runner.native_evaluator_output(versioned_actual)
+        versioned_row = Equals().evaluate(
+            SimpleNamespace(expected_output=expected_output, actual_output=versioned_output)
         )[0]
-        self.assertFalse(incomplete_row.test_pass)
-        self.assertFalse(self.runner.exact_action_matches(expected, incomplete))
+        self.assertTrue(versioned_row.test_pass)
+        self.assertTrue(self.runner.exact_action_matches(expected, versioned_actual))
+        omitted_actual = dict(expected)
+        omitted_output = self.runner.native_evaluator_output(omitted_actual)
+        omitted_row = Equals().evaluate(
+            SimpleNamespace(expected_output=expected_output, actual_output=omitted_output)
+        )[0]
+        self.assertTrue(omitted_row.test_pass)
+        self.assertTrue(self.runner.exact_action_matches(expected, omitted_actual))
+
+    def test_malformed_restore_or_wrong_target_does_not_match(self):
+        expected = {"action": "Restore inventory access", "target": "inventory"}
+        expected_output = self.runner.native_evaluator_expected_output(expected)
+        for actual in (
+            {**expected, "value": "", "unit": "version"},
+            {**expected, "target": "checkout", "value": "168", "unit": "version"},
+        ):
+            with self.subTest(actual=actual):
+                actual_output = self.runner.native_evaluator_output(actual)
+                row = Equals().evaluate(
+                    SimpleNamespace(expected_output=expected_output, actual_output=actual_output)
+                )[0]
+                self.assertFalse(row.test_pass)
+                self.assertFalse(self.runner.exact_action_matches(expected, actual))
+
+    def test_real_strands_passes_restore_for_both_expected_shapes(self):
+        restore = {"action": "Restore inventory access", "target": "inventory"}
+        expected_shapes = (restore, {**restore, "value": "167", "unit": "version"})
+        reported_shapes = (
+            restore,
+            {**restore, "value": None, "unit": None},
+            {**restore, "value": "168", "unit": "version"},
+        )
+        for expected in expected_shapes:
+            for reported in reported_shapes:
+                with self.subTest(expected=expected, reported=reported), TemporaryDirectory() as directory:
+                    scenario, trace = write_inputs(Path(directory))
+                    scenario_json = json.loads(scenario.read_text(encoding="utf-8"))
+                    scenario_json["metadata"]["expected_recommendation"] = expected
+                    scenario.write_text(json.dumps(scenario_json), encoding="utf-8")
+                    report = {
+                        "assessment": "ongoing",
+                        "summary": "Inventory reads remain denied.",
+                        "recommendation": reported,
+                        "evidence": [{
+                            "source": "captured", "resource": "inventory",
+                            "windowStart": "2026-01-01T00:00:00Z",
+                            "windowEnd": "2026-01-01T00:01:00Z",
+                            "observedAt": "2026-01-01T00:01:00Z",
+                            "finding": "The read remains denied.",
+                        }],
+                        "uncertainties": [], "alternatives": [],
+                    }
+                    model = NativeStructuredOutputBedrock(report, initial_prose=False)
+                    real_create_agent = self.runner.create_agent
+
+                    def create_agent(provider, **kwargs):
+                        return real_create_agent(provider, model_session=model, **kwargs)
+
+                    with patch.object(self.runner, "create_agent", side_effect=create_agent):
+                        _identity, actual, row, exact = self.runner.run_experiment(scenario, trace)
+                    self.assertEqual(actual["action"], restore["action"])
+                    self.assertEqual(actual["target"], restore["target"])
+                    self.assertEqual(actual.get("value"), reported.get("value"))
+                    self.assertEqual(actual.get("unit"), reported.get("unit"))
+                    self.assertEqual("value" in actual, "value" in reported)
+                    self.assertEqual("unit" in actual, "unit" in reported)
+                    self.assertTrue(row.test_pass)
+                    self.assertEqual(exact, "PASS")
 
     def test_missing_other_explanation_cannot_match_three_field_expected(self):
         expected = {"action": "Other", "target": None, "unit": None}
@@ -260,6 +355,15 @@ class NativeDenialContractTests(unittest.TestCase):
             self.assertTrue(follow_up_row.test_pass)
             self.assertEqual(follow_up_invocations, [1])
             self.assertEqual(len(follow_up_model.requests), 2)
+            first_messages = json.dumps(follow_up_model.requests[0]["messages"])
+            self.assertNotIn("reasoningContent", first_messages)
+            self.assertNotIn("OLD ANSWER FROM THE RECORDED TRACE", first_messages)
+            self.assertNotIn("InvestigationReport", first_messages)
+            self.assertNotIn("Restore access.", first_messages)
+            self.assertEqual(
+                follow_up_model.requests[0]["messages"][-1],
+                {"role": "user", "content": [{"text": self.runner.FINAL_DECISION_CUE}]},
+            )
             self.assertIn(
                 "You must format the previous response as structured output.",
                 json.dumps(follow_up_model.requests[1]["messages"]),
@@ -272,7 +376,10 @@ class NativeDenialContractTests(unittest.TestCase):
             completed_wrong = {"action": "Increase memory", "target": "inventory", "value": 512, "unit": "MB"}
             wrong_model = NativeStructuredOutputBedrock({
                 **report,
-                "summary": "Restore inventory access is mentioned, but this report selects a memory change.",
+                "summary": (
+                    "The permissions query shows an Inventory access denial. Restore inventory access "
+                    "is mentioned, but this report selects a memory change."
+                ),
                 "recommendation": completed_wrong,
             }, initial_prose=False)
             wrong_invocations = []

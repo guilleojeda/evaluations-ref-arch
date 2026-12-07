@@ -26,7 +26,7 @@ const DEFAULT_REGION = "us-east-1";
 const DEFAULT_TABLE = "IncidentTriageDemoControllerRun";
 const DEFAULT_BRANCH = "demo-deploy";
 const DEFAULT_POINTER_PATH = "agent/qualification-input.json";
-const QUALIFICATION_SCRIPT = fileURLToPath(new URL("./qualify-repaired.py", import.meta.url));
+const QUALIFICATION_SCRIPT = fileURLToPath(new URL("../ref-arch/qualify-repaired.py", import.meta.url));
 
 export class TalkPublicationVerificationError extends Error {
   constructor(message: string) {
