@@ -24,7 +24,11 @@ mkdirSync(artifactRoot, { recursive: true });
 run("npm", ["run", "typecheck", "--workspace", "infrastructure"]);
 
 if (component === "agent") {
-  run("uv", ["run", "--project", "agent", "--locked", "python", "agent/package_runtime.py"]);
+  run("uv", [
+    "run", "--project", "ref-arch", "--locked", "python", "ref-arch/package_runtime.py",
+    "--adapter-source", "agent/alarm_adapter.py",
+    "--adapter-output", ".artifacts/agent/alarm-adapter.zip",
+  ]);
 } else {
   run("npm", ["run", "typecheck", "--workspace", component]);
   run("npm", ["run", "build", "--workspace", component]);

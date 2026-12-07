@@ -581,7 +581,7 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
         )
 
     def phase14_cli(self, *arguments: str) -> subprocess.CompletedProcess[str]:
-        return self.run_agent_cli("agent/reviewed_cases.py", *arguments)
+        return self.run_agent_cli(str(ROOT / "ref-arch" / "reviewed_cases.py"), *arguments)
 
     def deterministic(
         self,
@@ -603,7 +603,7 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
             self.assertIsNotNone(report)
             self.write_json(report_path, report)
             arguments.extend(("--report", str(report_path)))
-        completed = self.run_agent_cli("agent/deterministic_checks.py", *arguments)
+        completed = self.run_agent_cli(str(ROOT / "ref-arch" / "deterministic_checks.py"), *arguments)
         self.assertTrue(completed.stdout.strip(), completed.stderr)
         try:
             result = json.loads(completed.stdout)
@@ -705,6 +705,7 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
                 self.assert_result_shape(result, input_kind="recorded_live")
                 for finding in ("report_structure", "assessment", "action", "target", "target_value"):
                     self.assertEqual("pass", result["findings"][finding]["verdict"], finding)
+                self.assertIn("no required version", result["findings"]["target_value"]["reason"])
 
         for expectation in ("action-only", "versioned"):
             for target in ("inventory", "checkout"):
@@ -848,7 +849,7 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
         null_report = self.directory / "null.json"
         self.write_json(null_report, None)
         completed = self.run_agent_cli(
-            "agent/deterministic_checks.py", "--case", str(frozen), "--bundle", str(self.bundle),
+            str(ROOT / "ref-arch" / "deterministic_checks.py"), "--case", str(frozen), "--bundle", str(self.bundle),
             "--report", str(null_report),
         )
         self.assertEqual(2, completed.returncode, completed.stderr)

@@ -15,10 +15,15 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import sys
 from threading import Event
 from time import monotonic
 from typing import Any, Mapping
 from uuid import uuid4
+
+REFERENCE_ROOT = Path(__file__).resolve().parents[2]
+if str(REFERENCE_ROOT) not in sys.path:
+    sys.path.insert(0, str(REFERENCE_ROOT))
 
 from strands_evals import Case, Experiment
 from strands_evals.evaluators.deterministic import Equals
@@ -40,6 +45,12 @@ class NoNewReads:
 
     def tools(self) -> list[Any]:
         return []
+
+
+FINAL_DECISION_CUE = (
+    "Evidence collection is complete. Do not make further operational reads; "
+    "provide the final structured report now."
+)
 
 
 def native_evaluator_output(actual: Mapping[str, Any]) -> Mapping[str, Any] | None:
@@ -145,6 +156,7 @@ def run_experiment(scenario_path: Path, trace_path: Path):
         replay_messages = [
             {"role": "user", "content": [{"text": test_case.input}]},
             *messages[1:],
+            {"role": "user", "content": [{"text": FINAL_DECISION_CUE}]},
         ]
         result = agent(
             replay_messages,
@@ -156,7 +168,9 @@ def run_experiment(scenario_path: Path, trace_path: Path):
         )
         if result.structured_output is None:
             raise RuntimeError("agent did not return a structured report")
-        actual = result.structured_output.recommendation.model_dump()
+        # Preserve the model's wire shape: omitted optional restore fields stay
+        # omitted, while an explicit null pair remains visible in the receipt.
+        actual = result.structured_output.recommendation.model_dump(exclude_unset=True)
         return {"output": native_evaluator_output(actual)}
 
     report = Experiment(cases=[case], evaluators=[Equals()]).run_evaluations(generate_recommendation)

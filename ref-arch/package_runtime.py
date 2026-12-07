@@ -18,11 +18,16 @@ import zipfile
 import json
 import os
 import hashlib
+import argparse
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parent.parent
-PROJECT = ROOT / "agent"
+PROJECT = Path(__file__).resolve().parent
+ROOT = PROJECT.parent
+# The Runtime and evaluation implementation live in the standalone reference
+# project.  Keep the talk's physical adapter at its established location: it
+# is deployed as a separate Lambda package and is deliberately not part of the
+# reference Runtime source tree.
 OUTPUT = ROOT / ".artifacts" / "agent" / "runtime.zip"
 ADAPTER_OUTPUT = ROOT / ".artifacts" / "agent" / "alarm-adapter.zip"
 RUNTIME_MODULES = ("main.py", "investigation.py", "evidence.py", "prompt.py")
@@ -109,7 +114,22 @@ def named_digest(files: dict[str, bytes]) -> str:
     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8"))
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument(
+        "--adapter-source",
+        type=Path,
+        help="trusted physical alarm_adapter.py to package alongside the Runtime",
+    )
+    parser.add_argument(
+        "--adapter-output",
+        type=Path,
+        default=ADAPTER_OUTPUT,
+        help="adapter ZIP destination (requires --adapter-source)",
+    )
+    args = parser.parse_args(argv)
+    if args.adapter_output != ADAPTER_OUTPUT and args.adapter_source is None:
+        parser.error("--adapter-output requires --adapter-source")
     if sys.version_info < (3, 13) or sys.version_info >= (3, 14):
         raise SystemExit(
             f"Python 3.13 is required to run the package command; got {sys.version.split()[0]}"
@@ -164,15 +184,21 @@ def main() -> None:
         )
         write_zip(runtime_staging, OUTPUT)
 
-        adapter_staging = temporary_root / "adapter"
-        adapter_requirements = temporary_root / "adapter-requirements.txt"
-        adapter_staging.mkdir()
-        install_locked_dependencies(adapter_staging, adapter_requirements, adapter=True)
-        shutil.copy2(PROJECT / "alarm_adapter.py", adapter_staging / "alarm_adapter.py")
-        write_zip(adapter_staging, ADAPTER_OUTPUT)
+        if args.adapter_source is not None:
+            adapter_source = args.adapter_source.resolve()
+            if adapter_source.is_symlink() or not adapter_source.is_file():
+                raise SystemExit(f"adapter source is unavailable or is a symlink: {adapter_source}")
+            adapter_staging = temporary_root / "adapter"
+            adapter_requirements = temporary_root / "adapter-requirements.txt"
+            adapter_staging.mkdir()
+            install_locked_dependencies(adapter_staging, adapter_requirements, adapter=True)
+            shutil.copy2(adapter_source, adapter_staging / "alarm_adapter.py")
+            write_zip(adapter_staging, args.adapter_output.resolve())
 
     print(f"Wrote {OUTPUT} ({OUTPUT.stat().st_size} bytes)")
-    print(f"Wrote {ADAPTER_OUTPUT} ({ADAPTER_OUTPUT.stat().st_size} bytes)")
+    if args.adapter_source is not None:
+        adapter_output = args.adapter_output.resolve()
+        print(f"Wrote {adapter_output} ({adapter_output.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

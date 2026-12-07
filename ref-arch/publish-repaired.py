@@ -41,6 +41,53 @@ ASSET_BUCKET = f"cdk-evaltalk-assets-{ACCOUNT}-{REGION}"
 RUNTIME_VERSION_RE = re.compile(r"^[1-9][0-9]{0,4}$")
 REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+ACCOUNT_RE = re.compile(r"^[0-9]{12}$")
+REGION_RE = re.compile(r"^[a-z]{2}(?:-[a-z0-9]+)*-[a-z]+-\d$")
+
+
+class PublisherSettings:
+    """Trusted account and region boundary for one publication operation.
+
+    The protected workflow supplies these values through its existing AWS
+    environment.  The qualification receipt remains authoritative for the
+    Runtime/table target and is still checked against the fixed repaired
+    publication contract below.
+    """
+
+    __slots__ = ("account", "region", "evidence_bucket", "asset_bucket")
+
+    def __init__(
+        self,
+        account: str = ACCOUNT,
+        region: str = REGION,
+        evidence_bucket: str = EVIDENCE_BUCKET,
+        asset_bucket: str = ASSET_BUCKET,
+    ) -> None:
+        self.account = account
+        self.region = region
+        self.evidence_bucket = evidence_bucket
+        self.asset_bucket = asset_bucket
+        if not ACCOUNT_RE.fullmatch(self.account):
+            raise ValueError("publisher account must be a 12-digit AWS account ID")
+        if not REGION_RE.fullmatch(self.region):
+            raise ValueError("publisher region is not a supported AWS region")
+        expected_evidence = f"incident-triage-demo-evidence-{self.account}-{self.region}"
+        expected_asset = f"cdk-evaltalk-assets-{self.account}-{self.region}"
+        if self.evidence_bucket != expected_evidence:
+            raise ValueError("publisher evidence bucket is outside the trusted account/region")
+        if self.asset_bucket != expected_asset:
+            raise ValueError("publisher asset bucket is outside the trusted account/region")
+
+    @classmethod
+    def from_trusted_environment(cls) -> "PublisherSettings":
+        account = os.environ.get("AWS_ACCOUNT_ID", ACCOUNT)
+        region = os.environ.get("AWS_REGION", os.environ.get("AWS_DEFAULT_REGION", REGION))
+        return cls(
+            account=account,
+            region=region,
+            evidence_bucket=os.environ.get("PHASE20_EVIDENCE_BUCKET", f"incident-triage-demo-evidence-{account}-{region}"),
+            asset_bucket=os.environ.get("PHASE0_ASSET_BUCKET", f"cdk-evaltalk-assets-{account}-{region}"),
+        )
 
 
 def _sha256(value: bytes) -> str:
@@ -116,7 +163,9 @@ def _validate_qualification(
     current_demo_revision: str,
     *,
     allow_unversioned_staging: bool = False,
+    settings: PublisherSettings | None = None,
 ) -> Mapping[str, Any]:
+    settings = settings or PublisherSettings()
     if not isinstance(qualification, Mapping):
         raise ValueError("protected qualification must be a JSON object")
     if qualification.get("schemaVersion") != 1:
@@ -138,7 +187,9 @@ def _validate_qualification(
         raise ValueError("qualification is for a superseded demo-deploy head")
     _required_sha(qualification, "promptSha256", "qualification")
     _required_string(qualification, "modelId", "qualification")
-    _required_string(qualification, "alarmArn", "qualification")
+    alarm_arn = _required_string(qualification, "alarmArn", "qualification")
+    if not alarm_arn.startswith(f"arn:aws:cloudwatch:{settings.region}:{settings.account}:alarm:"):
+        raise ValueError("qualification alarmArn is outside the trusted publication account/region")
 
     artifact_spec = qualification.get("artifact")
     artifact = _validate_spec(
@@ -241,7 +292,9 @@ def _validate_qualification(
     adapter = qualification.get("adapter")
     if not isinstance(adapter, Mapping):
         raise ValueError("qualification adapter binding is missing")
-    _required_string(adapter, "functionArn", "adapter")
+    function_arn = _required_string(adapter, "functionArn", "adapter")
+    if not function_arn.startswith(f"arn:aws:lambda:{settings.region}:{settings.account}:function:"):
+        raise ValueError("qualification adapter is outside the trusted publication account/region")
     code_sha = _required_sha(adapter, "codeSha256", "adapter")
     if adapter.get("tracingMode") != "Active":
         raise ValueError("qualification adapter must retain active tracing")
@@ -368,8 +421,9 @@ def _stack_outputs(cloudformation: Any, stack_name: str) -> dict[str, str]:
     return result
 
 
-def _runtime_arn(runtime_id: str) -> str:
-    return f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:runtime/{runtime_id}"
+def _runtime_arn(runtime_id: str, *, settings: PublisherSettings | None = None) -> str:
+    settings = settings or PublisherSettings()
+    return f"arn:aws:bedrock-agentcore:{settings.region}:{settings.account}:runtime/{runtime_id}"
 
 
 def _wait_read(
@@ -599,7 +653,9 @@ def _record_item(
     version: str,
     endpoint: Mapping[str, Any],
     verified: Mapping[str, Any],
+    settings: PublisherSettings | None = None,
 ) -> dict[str, dict[str, str]]:
+    settings = settings or PublisherSettings()
     artifact = qualification["artifact"]
     source = qualification["source"]
     configuration = qualification["configuration"]
@@ -649,7 +705,9 @@ def _ensure_record(
     controller: Any,
     qualification: Mapping[str, Any],
     item: dict[str, dict[str, str]],
+    settings: PublisherSettings | None = None,
 ) -> dict[str, dict[str, str]]:
+    settings = settings or PublisherSettings()
     table = qualification["controller"]["tableName"]
     key = {"pk": {"S": REPAIRED_PK}}
     existing_response = controller.get_item(TableName=table, Key=key, ConsistentRead=True)
@@ -719,9 +777,12 @@ def _stage_versioned_asset(
     qualification: Mapping[str, Any],
     staging_specs: Mapping[str, Mapping[str, Any]],
     staged_body: bytes,
+    *,
+    settings: PublisherSettings | None = None,
 ) -> Mapping[str, Any]:
     """Promote one protected private-stage ZIP to the fixed versioned asset."""
 
+    settings = settings or PublisherSettings()
     artifact = qualification["artifact"]
     staged = staging_specs["artifact"]
     if _sha256(staged_body) != staged["sha256"] or staged["sha256"] != artifact["sha256"]:
@@ -732,7 +793,7 @@ def _stage_versioned_asset(
             Key=artifact["key"],
             Body=staged_body,
             IfNoneMatch="*",
-            ExpectedBucketOwner=ACCOUNT,
+            ExpectedBucketOwner=settings.account,
         )
     except Exception as error:
         # The write may have committed before its response was lost.  A strong
@@ -769,6 +830,8 @@ def _stage_versioned_asset(
 
 def _normalise_staged_qualification(
     qualification: Mapping[str, Any],
+    *,
+    settings: PublisherSettings | None = None,
 ) -> tuple[dict[str, Any], dict[str, Mapping[str, Any]]]:
     """Bind private staging objects to the fixed content-addressed prefix.
 
@@ -779,6 +842,7 @@ def _normalise_staged_qualification(
     after protected clearance and receives its native VersionId then.
     """
 
+    settings = settings or PublisherSettings()
     result = copy.deepcopy(dict(qualification))
     artifact = result.get("artifact")
     if not isinstance(artifact, Mapping):
@@ -794,12 +858,12 @@ def _normalise_staged_qualification(
         value = result.get(name)
         if not isinstance(value, Mapping):
             raise ValueError(f"staged qualification {name} is missing")
-        bucket = value.get("bucket", EVIDENCE_BUCKET)
+        bucket = value.get("bucket", settings.evidence_bucket)
         key = value.get("key", expected_keys[name])
-        if bucket != EVIDENCE_BUCKET or key != expected_keys[name]:
+        if bucket != settings.evidence_bucket or key != expected_keys[name]:
             raise ValueError(f"staged qualification {name} is outside the fixed evidence prefix")
         updated = dict(value)
-        updated["bucket"] = EVIDENCE_BUCKET
+        updated["bucket"] = settings.evidence_bucket
         updated["key"] = expected_keys[name]
         # A private evidence bucket may be unversioned. Preserve a supplied
         # version only as an optional read selector; it is never publication
@@ -824,11 +888,11 @@ def _normalise_staged_qualification(
     if not isinstance(code_s3, Mapping):
         raise ValueError("staged qualification Runtime must use S3 code")
     if (
-        code_s3.get("bucket", EVIDENCE_BUCKET) != EVIDENCE_BUCKET
+        code_s3.get("bucket", settings.evidence_bucket) != settings.evidence_bucket
         or code_s3.get("prefix", expected_keys["artifact"]) != expected_keys["artifact"]
     ):
         raise ValueError("staged qualification Runtime artifact is outside the fixed evidence prefix")
-    updated_s3 = {"bucket": EVIDENCE_BUCKET, "prefix": expected_keys["artifact"]}
+    updated_s3 = {"bucket": settings.evidence_bucket, "prefix": expected_keys["artifact"]}
     if code_s3.get("versionId") is not None:
         updated_s3["versionId"] = code_s3["versionId"]
     code_configuration["code"] = {"s3": updated_s3}
@@ -842,13 +906,18 @@ def _normalise_staged_qualification(
     return result, staging_specs
 
 
-def _validate_session_scope(session: Any) -> None:
-    """Reject an AWS session outside the fixed native publication account."""
+def _validate_session_scope(
+    session: Any,
+    *,
+    settings: PublisherSettings | None = None,
+) -> None:
+    """Reject an AWS session outside the trusted publication account/region."""
 
-    if getattr(session, "region_name", None) != REGION:
+    settings = settings or PublisherSettings()
+    if getattr(session, "region_name", None) != settings.region:
         raise RuntimeError("AWS session Region is outside the fixed publisher scope")
     identity = session.client("sts").get_caller_identity()
-    if not isinstance(identity, Mapping) or identity.get("Account") != ACCOUNT:
+    if not isinstance(identity, Mapping) or identity.get("Account") != settings.account:
         raise RuntimeError("AWS session account is outside the fixed publisher scope")
 
 
@@ -857,19 +926,22 @@ def publish_repaired(
     *,
     qualification: Mapping[str, Any],
     current_demo_revision: str,
+    settings: PublisherSettings | None = None,
 ) -> dict[str, Any]:
     """Publish one protected repaired qualification through native AWS APIs."""
 
+    settings = settings or PublisherSettings()
     if not isinstance(current_demo_revision, str) or not REVISION_RE.fullmatch(current_demo_revision):
         raise ValueError("current_demo_revision must be a Git commit identity")
     staged_mode = qualification.get("servingArtifact") is not None
     staging_specs: dict[str, Mapping[str, Any]] | None = None
     if staged_mode:
-        qualification, staging_specs = _normalise_staged_qualification(qualification)
+        qualification, staging_specs = _normalise_staged_qualification(qualification, settings=settings)
     qualification = _validate_qualification(
         qualification,
         current_demo_revision,
         allow_unversioned_staging=staged_mode,
+        settings=settings,
     )
     serving = qualification.get("servingArtifact")
     if serving is not None:
@@ -879,15 +951,15 @@ def publish_repaired(
         _required_string(serving, "key", "servingArtifact")
         staged_digest = _required_sha(qualification["artifact"], "sha256", "artifact")
         configured_bucket = os.environ.get("PHASE0_ASSET_BUCKET")
-        if configured_bucket and configured_bucket != ASSET_BUCKET:
+        if configured_bucket and configured_bucket != settings.asset_bucket:
             raise ValueError("publisher asset bucket environment differs from the fixed serving bucket")
-        expected_bucket = ASSET_BUCKET
+        expected_bucket = settings.asset_bucket
         expected_key = f"agent-qualified/{staged_digest}.zip"
         if serving["bucket"] != expected_bucket or serving["key"] != expected_key:
             raise ValueError("qualification servingArtifact is outside the fixed repaired asset destination")
         if staging_specs is None:
             raise RuntimeError("staged serving publication has no private staging objects")
-        _validate_session_scope(session)
+        _validate_session_scope(session, settings=settings)
         # Read and hash every staged input before any serving write.  The
         # configuration bytes here intentionally describe the private-stage
         # S3 location; the serving VersionId is resolved only after promotion.
@@ -912,9 +984,10 @@ def publish_repaired(
             qualification,
             current_demo_revision,
             allow_unversioned_staging=True,
+            settings=settings,
         )
     if not staged_mode:
-        _validate_session_scope(session)
+        _validate_session_scope(session, settings=settings)
 
     # The receipt and exact bytes are cleared before any serving mutation. A
     # protected workflow may retain the checked ZIP in private staging until
@@ -923,17 +996,20 @@ def publish_repaired(
     s3 = session.client("s3")
     if staged_mode:
         assert staging_specs is not None
-        qualification = _stage_versioned_asset(s3, qualification, staging_specs, staged_body)
+        qualification = _stage_versioned_asset(
+            s3, qualification, staging_specs, staged_body, settings=settings,
+        )
         qualification = _validate_qualification(
             qualification,
             current_demo_revision,
             allow_unversioned_staging=True,
+            settings=settings,
         )
     verified = _verified_inputs(session, qualification, staged_sources=staged_mode)
 
     cloudformation = session.client("cloudformation")
     runtime_id = _stack_outputs(cloudformation, qualification["runtimeName"])["RuntimeId"]
-    runtime_arn = _runtime_arn(runtime_id)
+    runtime_arn = _runtime_arn(runtime_id, settings=settings)
     control = session.client("bedrock-agentcore-control")
     existing_endpoint = _read_endpoint(control, runtime_id, "repaired")
     version, _runtime = _find_or_publish_runtime(
@@ -956,8 +1032,11 @@ def publish_repaired(
         label="final repaired AgentCore endpoint",
         accept=lambda value: _endpoint_matches(value, runtime_arn, f"{runtime_arn}/runtime-endpoint/repaired", version),
     )
-    item = _record_item(qualification, runtime_arn=runtime_arn, version=version, endpoint=endpoint, verified=verified)
-    record = _ensure_record(session.client("dynamodb"), qualification, item)
+    item = _record_item(
+        qualification, runtime_arn=runtime_arn, version=version, endpoint=endpoint,
+        verified=verified, settings=settings,
+    )
+    record = _ensure_record(session.client("dynamodb"), qualification, item, settings=settings)
     return {
         "status": "published",
         "candidateId": "repaired",
@@ -1031,8 +1110,14 @@ def main() -> int:
     current_revision = os.environ.get("PHASE20_CURRENT_HEAD") or os.environ.get("PHASE20_VERIFIED_HEAD")
     if not isinstance(current_revision, str) or not current_revision:
         raise RuntimeError("current demo-deploy head is missing")
-    session = boto3.Session(region_name=REGION)
-    result = publish_repaired(session, qualification=qualification, current_demo_revision=current_revision)
+    settings = PublisherSettings.from_trusted_environment()
+    session = boto3.Session(region_name=settings.region)
+    result = publish_repaired(
+        session,
+        qualification=qualification,
+        current_demo_revision=current_revision,
+        settings=settings,
+    )
     print(json.dumps(result, sort_keys=True, default=str))
     return 0
 

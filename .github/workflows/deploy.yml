@@ -302,11 +302,11 @@ jobs:
         with:
           version: '0.13.6'
           enable-cache: true
-          cache-dependency-glob: agent/uv.lock
+          cache-dependency-glob: ref-arch/uv.lock
       - name: Install locked dependencies
         run: |
           npm ci
-          uv sync --project agent --locked
+          uv sync --project ref-arch --locked
       - name: Run the selected check
         run: npm run check -- agent
       - name: Verify component routing
@@ -317,31 +317,32 @@ jobs:
           node --test tests/phase19-reference-routing.test.mjs
       - name: Run agent runtime and release acceptance checks
         run: |
-          uv run --project agent --locked python -m unittest discover -s tests -p 'phase4_*_test.py'
-          uv run --project agent --locked python -m unittest discover -s tests -p 'phase10_agent_capacity_evidence_test.py'
-          uv run --project agent --locked python -m unittest discover -s tests -p 'phase13_*_test.py'
-          uv run --offline --project agent --locked python -m unittest discover -s tests -p 'phase14_*_test.py'
-          uv run --offline --project agent --locked python -m unittest discover -s tests -p 'phase15_deterministic_checks_test.py'
-          uv run --offline --project agent --locked python -m unittest discover -s tests -p 'phase16_*_test.py'
-          uv run --offline --project agent --locked python -m unittest discover -s tests -p 'phase17_*_test.py'
-          uv run --offline --project agent --locked python -m unittest discover -s tests -p 'phase18_*_test.py'
-          uv run --offline --project agent --locked python -m unittest discover -s tests -p 'phase19_*_test.py'
+          PYTHONPATH=ref-arch uv run --project ref-arch --locked python -m unittest discover -s tests -p 'phase4_*_test.py'
+          PYTHONPATH=ref-arch uv run --project ref-arch --locked python -m unittest discover -s tests -p 'phase10_agent_capacity_evidence_test.py'
+          PYTHONPATH=ref-arch uv run --project ref-arch --locked python -m unittest discover -s tests -p 'phase13_*_test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase14_*_test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase15_deterministic_checks_test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase16_*_test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'native_case_bridge_test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase17_*_test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase18_*_test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase19_*_test.py'
           node --test --test-name-pattern="^(agent stack|adapter only)" tests/phase4-agent-infrastructure.test.mjs
           node --test tests/phase4-agent-release.test.mjs tests/phase4-agent-model-seed.test.mjs
           node --test tests/phase19-agent-migration.test.mjs
           node --test tests/phase20-gate-routing.test.mjs
-          uv run --offline --project agent --locked python -m unittest discover -s tests -p 'phase20_*_test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase20_*_test.py'
       - name: Verify controller selection through the alarm adapter
         run: |
           npm run check -- controller
           node --test tests/phase21-*.test.mjs
-          uv run --offline --project agent --locked python -m unittest discover -s tests -p 'phase21_*_test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase21_*_test.py'
       - name: Run Phase 22 stage and session acceptance checks
-        run: uv run --offline --project agent --locked python -m unittest discover -s tests -p 'phase22_*_test.py'
+        run: PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase22_*_test.py'
       - name: Run Phase 22 publication binding checks
         run: node --import tsx --test tests/verify-talk-publication.test.mjs
       - name: Run the locked native ARM64 smoke command
-        run: uv run --project agent --locked python agent/native_smoke.py .artifacts/agent/runtime.zip
+        run: uv run --project ref-arch --locked python ref-arch/native_smoke.py .artifacts/agent/runtime.zip .artifacts/agent/alarm-adapter.zip
       - name: Save the checked agent assembly for the serialized preflight
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/demo-deploy'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -608,7 +609,7 @@ jobs:
           version: '0.13.6'
       - name: Install locked Python for fixed reference maintenance
         if: matrix.component == 'agent' && needs.route.outputs.operation == 'reference-setup'
-        run: uv sync --project agent --locked
+        run: uv sync --project ref-arch --locked
       - name: Bootstrap the fixed reference stack from its reviewed archive
         if: matrix.component == 'agent' && needs.route.outputs.operation == 'reference-setup' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/demo-deploy'
         shell: bash
@@ -693,17 +694,17 @@ jobs:
             esac
 
             reference_preflight="$RUNNER_TEMP/agent-reference-preflight.json"
-            uv run --offline --project agent --locked python scripts/setup-faulty-reference.py preflight > "$reference_preflight"
+            uv run --offline --project ref-arch --locked python scripts/setup-faulty-reference.py preflight > "$reference_preflight"
             cat "$reference_preflight"
             jq -e '.status == "ready" or .status == "partial" or .status == "already_detached"' "$reference_preflight" >/dev/null
 
             plan="$RUNNER_TEMP/agent-reference-cutover.json"
             preflight="$RUNNER_TEMP/agent-reference-cutover-preflight.json"
-            uv run --offline --project agent --locked python scripts/retire-agent-endpoint.py prepare --plan "$plan" > "$preflight"
+            uv run --offline --project ref-arch --locked python scripts/retire-agent-endpoint.py prepare --plan "$plan" > "$preflight"
             cat "$preflight"
             case "$(jq -er .status "$preflight")" in
               prepared)
-                uv run --offline --project agent --locked python scripts/retire-agent-endpoint.py execute --plan "$plan"
+                uv run --offline --project ref-arch --locked python scripts/retire-agent-endpoint.py execute --plan "$plan"
                 ;;
               already_detached)
                 echo "Agent endpoint ownership was already detached; no migration change set was executed."
@@ -713,7 +714,7 @@ jobs:
                 exit 1
                 ;;
             esac
-            uv run --offline --project agent --locked python scripts/setup-faulty-reference.py
+            uv run --offline --project ref-arch --locked python scripts/setup-faulty-reference.py
           )
 
   evaluate-agent:
@@ -771,9 +772,9 @@ jobs:
         with:
           version: '0.13.6'
           enable-cache: true
-          cache-dependency-glob: agent/uv.lock
+          cache-dependency-glob: ref-arch/uv.lock
       - name: Install the locked evaluation driver
-        run: uv sync --project agent --locked
+        run: uv sync --project ref-arch --locked
       - name: Verify the evaluation OIDC case
         env:
           PHASE0_OIDC_CASE: allowed
@@ -849,7 +850,7 @@ jobs:
           printf '%s  %s\n' "$EXPECTED_EVALUATOR_SHA256" "$input_root/staging/evaluator.json" | sha256sum -c -
           evaluator_id="$(jq -er '.evaluatorId' "$input_root/staging/evaluator.json")"
           EVALUATOR_ID="$evaluator_id" EVALUATOR_DESCRIPTOR="$input_root/staging/evaluator.json" \
-            PYTHONPATH=agent uv run --offline --project agent --locked python - <<'PY'
+            PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python - <<'PY'
           import json
           import os
           import boto3
@@ -917,15 +918,46 @@ jobs:
           source_key="$stage_prefix/prompt.py"
           source_version="$(put_immutable "$source_key" "$stage_root/prompt.py")"
 
-          # The fixed serving configuration and adapter identity are reviewed
-          # repository inputs. The evaluation role has no stack/Lambda/Runtime
-          # mutation or discovery authority; the protected publisher performs
-          # authoritative native readbacks before serving writes.
+          # The archived faulty descriptor remains byte-exact and is not a
+          # source of repaired Runtime settings. Derive the repaired host's
+          # name and resource scope from the checked CDK Runtime template so
+          # qualification and publication consume the same tested stack
+          # boundary without duplicating physical names in this workflow.
+          runtime_template=".artifacts/agent/cdk/IncidentTriageDemoAgent.template.json"
+          test -s "$runtime_template"
+          runtime_resource="$(jq -ce '
+            [.Resources | to_entries[] | select(.value.Type == "AWS::BedrockAgentCore::Runtime")] |
+            if length == 1 then .[0].value else error("checked assembly must contain exactly one AgentCore Runtime") end
+          ' "$runtime_template")"
+          runtime_type="$(jq -er '.Type' <<<"$runtime_resource")"
+          [[ "$runtime_type" == 'AWS::BedrockAgentCore::Runtime' ]] || {
+            echo 'checked assembly Runtime type is not the approved AgentCore Runtime' >&2
+            exit 1
+          }
+          runtime_name="$(jq -er '.Properties.AgentRuntimeName | select(type == "string")' <<<"$runtime_resource")"
+          configured_runtime_name="$(jq -er '.Properties.EnvironmentVariables.AGENT_RUNTIME_NAME | select(type == "string")' <<<"$runtime_resource")"
+          [[ "$runtime_name" == "$configured_runtime_name" ]] || {
+            echo 'checked Runtime name differs from its host environment setting' >&2
+            exit 1
+          }
+          resource_scope_json="$(jq -er '.Properties.EnvironmentVariables.AGENT_RESOURCE_SCOPE_JSON | select(type == "string" and length > 0)' <<<"$runtime_resource")"
+          printf '%s' "$resource_scope_json" |
+            PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -c '
+              import json, sys
+              from evidence import normalize_resource_scope
+              normalize_resource_scope(json.load(sys.stdin))
+            '
+          # The evaluation role has no stack/Lambda/Runtime mutation or
+          # discovery authority; the protected publisher performs authoritative
+          # native readbacks before serving writes.
           jq -e '.runtimeConfiguration and .adapter and .controller' scripts/faulty-reference.json >/dev/null
           jq --arg bucket "$INPUT_BUCKET" --arg key "$artifact_key" --arg version "$artifact_version" \
+             --arg runtime_name "$runtime_name" --arg resource_scope_json "$resource_scope_json" \
              --arg revision "$GITHUB_SHA" --arg digest "$ARTIFACT_SHA256" \
             '{agentRuntimeArtifact,roleArn,environmentVariables,networkConfiguration,protocolConfiguration,lifecycleConfiguration,metadataConfiguration} |
              .agentRuntimeArtifact.codeConfiguration.code.s3 = ({bucket:$bucket,prefix:$key} + (if $version == "" then {} else {versionId:$version} end)) |
+             .environmentVariables.AGENT_RUNTIME_NAME = $runtime_name |
+             .environmentVariables.AGENT_RESOURCE_SCOPE_JSON = $resource_scope_json |
              .environmentVariables.AGENT_CANDIDATE_ID = "repaired" |
              .environmentVariables.AGENT_ENDPOINT_NAME = "repaired" |
              .environmentVariables.AGENT_SOURCE_REVISION = $revision |
@@ -990,8 +1022,8 @@ jobs:
           # package-only imports, the frozen roster, private evidence upload,
           # native evaluator mapping, and the safe handoff receipt.
           set +e
-          PYTHONPATH=agent uv run --offline --project agent --locked \
-            opentelemetry-instrument python scripts/qualify-repaired.py \
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked \
+            opentelemetry-instrument python ref-arch/qualify-repaired.py \
             --runtime-zip "$RUNTIME_ZIP" --suite "$SUITE_PATH" --evaluator "$EVALUATOR_PATH" \
             --output-root "$QUALIFICATION_ROOT" --runtime-configuration "$RUNTIME_CONFIGURATION" \
             --artifact-spec "$ARTIFACT_SPEC" --source-spec "$SOURCE_SPEC" \
@@ -1183,9 +1215,9 @@ jobs:
         with:
           version: '0.13.6'
           enable-cache: true
-          cache-dependency-glob: agent/uv.lock
+          cache-dependency-glob: ref-arch/uv.lock
       - name: Install locked agent dependencies
-        run: uv sync --project agent --locked
+        run: uv sync --project ref-arch --locked
       - name: Verify the evaluation OIDC case
         env:
           PHASE0_OIDC_CASE: allowed
@@ -1226,7 +1258,7 @@ jobs:
           archive="$input_root/staging.tar.gz"
           aws s3api get-object --bucket "$INPUT_BUCKET" --key "$input_key" --checksum-mode ENABLED "$archive" >/dev/null
           printf '%s  %s\n' "$input_sha256" "$archive" | sha256sum -c -
-          PYTHONPATH=agent uv run --offline --project agent --locked \
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked \
             python scripts/prepare_audience_gate.py verify \
             --archive "$archive" --pointer "$INPUT_POINTER" > "$input_root/verification.json"
           jq -e --arg scenario "$scenario_sha256" --arg trace "$trace_sha256" \
@@ -1264,8 +1296,8 @@ jobs:
           set +e
           mkdir -p "$GATE_ROOT/inputs"
           tar -xzf "$ARCHIVE" -C "$GATE_ROOT/inputs"
-          PYTHONPATH=agent:examples/live-denial uv run --offline --project agent --locked \
-            opentelemetry-instrument python examples/live-denial/strands_denial.py \
+          PYTHONPATH=ref-arch:ref-arch/examples/live-denial uv run --offline --project ref-arch --locked \
+            opentelemetry-instrument python ref-arch/examples/live-denial/strands_denial.py \
             --scenario "$GATE_ROOT/inputs/staging/denial-case.json" \
             --trace "$GATE_ROOT/inputs/staging/original-trace.json" \
             --safe-output --result "$GATE_ROOT/audience-row.json" >>"$gate_log" 2>&1
@@ -1430,7 +1462,7 @@ jobs:
         with:
           version: '0.13.6'
       - name: Install locked publisher tooling for private verification
-        run: uv sync --project agent --locked
+        run: uv sync --project ref-arch --locked
       - name: Assume the scoped evaluation role for private review readback
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
@@ -1473,7 +1505,7 @@ jobs:
             '.privateReview.s3.bucket == $bucket and .privateReview.s3.qualificationKey == $key' \
             "$private_root/qualification.json" >/dev/null
           review_prefix="${QUALIFICATION_KEY%/qualification.json}"
-          PYTHONPATH=agent uv run --offline --project agent --locked python scripts/qualify-repaired.py fetch-private \
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python ref-arch/qualify-repaired.py fetch-private \
             --bucket "$REVIEW_BUCKET" --prefix "$review_prefix" --review-root "$review_root" \
             --expected-manifest "$EXPECTED_REVIEW_MANIFEST_SHA256"
           test -s "$review_root/index.json"
@@ -1519,7 +1551,7 @@ jobs:
             echo "private review manifest differs from the protected receipt" >&2
             exit 1
           }
-          PYTHONPATH=agent uv run --offline --project agent --locked python scripts/qualify-repaired.py verify-private \
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python ref-arch/qualify-repaired.py verify-private \
             --review-root "$PRIVATE_REVIEW_ROOT" --qualification "$QUALIFICATION" \
             --current-head "$EXPECTED_HEAD" --expected-manifest "$receipt_manifest_sha256" \
             --clearance-output "$RUNNER_TEMP/phase20-private-clearance.json" >/dev/null
@@ -1549,7 +1581,7 @@ jobs:
           manifest_sha256="$(jq -er '.reviewManifestSha256 // .manifestSha256' "$QUALIFICATION")"
           test "${#manifest_sha256}" -eq 64
           REVIEW_RUN_ID="$GITHUB_RUN_ID" REVIEW_ENVIRONMENT_ID="$environment_id" REVIEWER_ID="$REQUIRED_REVIEWER_ID" REVIEW_MANIFEST_SHA256="$manifest_sha256" APPROVALS_PATH="$approvals" \
-            PYTHONPATH=agent uv run --offline --project agent --locked python - <<'PY'
+            PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python - <<'PY'
           import json
           import os
           from release_gate import has_matching_approval
@@ -1605,7 +1637,7 @@ jobs:
           PHASE20_VERIFIED_HEAD: ${{ steps.clearance.outputs.verified_head }}
           PHASE20_ARTIFACT_SHA256: ${{ steps.clearance.outputs.artifact_sha256 }}
           PHASE20_REVIEW_MANIFEST_SHA256: ${{ steps.clearance.outputs.review_manifest_sha256 }}
-        run: uv run --offline --project agent --locked python scripts/publish-repaired.py
+        run: uv run --offline --project ref-arch --locked python ref-arch/publish-repaired.py
 
   reconcile-agent:
     name: Reconcile agent stack after protected publication
@@ -1676,7 +1708,7 @@ jobs:
         with:
           version: '0.13.6'
       - name: Install locked agent tooling
-        run: uv sync --project agent --locked
+        run: uv sync --project ref-arch --locked
       - name: Reconcile stack and adapter without a Runtime asset upload
         env:
           PHASE20_AGENT_INFRASTRUCTURE_ONLY: 'true'

@@ -74,11 +74,11 @@ function verifyAdapterHandoff(context, candidateId, publication) {
   const helper = resolve(new URL('.', import.meta.url).pathname, 'support/phase21-read-selection.py');
   assert.ok(existsSync(helper), 'the shared Phase 21 Python adapter handoff helper is required');
   const root = resolve(new URL('..', import.meta.url).pathname);
-  const venvPython = resolve(root, 'agent/.venv/bin/python');
+  const venvPython = resolve(root, 'ref-arch/.venv/bin/python');
   const command = existsSync(venvPython) ? venvPython : 'uv';
   const args = existsSync(venvPython)
     ? [helper]
-    : ['run', '--offline', '--project', 'agent', '--locked', 'python', helper];
+    : ['run', '--offline', '--project', 'ref-arch', '--locked', 'python', helper];
   execFileSync(command, args, {
     cwd: root,
     input: JSON.stringify({ candidateId, item: latestSelectionItem(context), publication }),

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from botocore.exceptions import ClientError
 
-AGENT_DIR = Path(__file__).resolve().parents[1] / "agent"
+AGENT_DIR = Path(__file__).resolve().parents[1] / "ref-arch"
 if str(AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(AGENT_DIR))
 

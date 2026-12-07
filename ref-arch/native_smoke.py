@@ -67,8 +67,11 @@ def rejected_invocation(url: str, payload: dict[str, object]) -> None:
 
 
 def main() -> None:
-    if platform.machine() not in {"aarch64", "arm64"}:
-        raise SystemExit(f"native ARM64 proof requires an ARM64 runner; got {platform.machine()}")
+    if platform.system() != "Linux" or platform.machine() not in {"aarch64", "arm64"}:
+        raise SystemExit(
+            "native ARM64 proof requires a Linux ARM64 runner; "
+            f"got {platform.system()} {platform.machine()}"
+        )
 
     runtime_archive = Path(sys.argv[1]) if len(sys.argv) > 1 else RUNTIME_ARCHIVE
     adapter_archive = Path(sys.argv[2]) if len(sys.argv) > 2 else ADAPTER_ARCHIVE

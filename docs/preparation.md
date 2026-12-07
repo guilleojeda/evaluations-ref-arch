@@ -147,7 +147,7 @@ aws --version
 gh --version
 jq --version
 npm ci
-uv sync --locked --project agent
+uv sync --locked --project ref-arch
 ```
 
 For a cold browser, use a clean clone and fetch the maintained map. Put the
@@ -510,11 +510,11 @@ not a hand-written case file. Select the trace, create a fixed dataset with
 expected response and expected trajectory disabled, edit
 `turns[0].expected_response` and `metadata.expected_recommendation` in the
 resulting scenario draft, save it, and choose **Create version**. For an
-ongoing denial use `Restore inventory access` with the healthy version,
-`inventory`, and `version`; for recovered evidence use `Other` with null target
-and unit plus a separate free explanation. Only the published version is
-frozen. From a Codespace terminal in `examples/live-denial`, use the
-maintained [download and score command](../examples/live-denial/README.md#prepare-the-two-inputs)
+ongoing denial use `{"action":"Restore inventory access","target":"inventory"}`.
+For recovered evidence use `Other` with null target and unit plus a separate
+explanation. Only the published version is frozen. From a terminal in
+`ref-arch/examples/live-denial`, use the
+maintained [download and score command](../ref-arch/examples/live-denial/README.md#prepare-the-two-inputs)
 to select its single example and score the original report.
 
 The scorer reads the case, fetches the original trace with its session,
@@ -598,8 +598,8 @@ original identity.
 | S0 | Open and edit the faulty source. Use the hosted controller and [S0 operating instructions](demo-script.md) for a genuine alarm. Retain the actual report, trace, and sanitized capture. Source editing does not change the served publication. |
 | S1 | Create the fixed dataset from the selected trace, review the prose and typed recommendation in the draft, and publish the version. Captured-evidence stages may additionally use the offline review commands. |
 | S2 | Download `examples[0]` from the published version, show the exact structured recommendation check, and score the original report with `Builtin.Correctness`; do not rerun the agent. Captured-evidence stages may score their matching saved run. |
-| S3 | Edit only the prompt in the S3 worktree. Run `evaluate_case.py run --candidate repaired` against the same selected case/evidence, inspect with `show`, and score the fresh execution. See [agent README](../agent/README.md#run-score-and-compare-the-repaired-candidate-s3). |
-| S4 | Run the native `development_experiment.py run` launcher for the current native denial case plus the four retained reviewed cases, each with its bounded case/evidence bridge. You may pass an explicitly selected immutable `--source-run`. Inspect with `show` and compare the saved experiment offline. A focused run cannot qualify a release. See [agent README](../agent/README.md#run-the-native-strands-development-experiment-s4). |
+| S3 | Edit only the prompt in the S3 worktree. Run `evaluate_case.py run --candidate repaired` against the same selected case/evidence, inspect with `show`, and score the fresh execution. See [agent README](https://github.com/guilleojeda/evaluations-ref-arch/blob/932140523bedd9730cba6c804f67a73ef221f97c/agent/README.md#run-score-and-compare-the-repaired-candidate-s3). |
+| S4 | Run the native `development_experiment.py run` launcher for the current native denial case plus the four retained reviewed cases, each with its bounded case/evidence bridge. You may pass an explicitly selected immutable `--source-run`. Inspect with `show` and compare the saved experiment offline. A focused run cannot qualify a release. See [agent README](https://github.com/guilleojeda/evaluations-ref-arch/blob/932140523bedd9730cba6c804f67a73ef221f97c/agent/README.md#run-the-native-strands-development-experiment-s4). |
 | S5 (historical fallback) | Presenter preparation may append a denial case to the four retained reviewed cases and upload the five-case archive privately. Use this only for independent preparation or an outage; it is not the current audience push. Record the exact commit/package, case roster, source-run case/bundle identity, and unchanged repaired serving tuple. |
 
 You may switch from S3 to S4 while S3 is running only after confirming that

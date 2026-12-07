@@ -100,6 +100,9 @@ class CanonicalReportTargetsTests(unittest.TestCase):
                 with self.subTest(invalid=invalid):
                     with self.assertRaises(ValueError):
                         module.InvestigationReport.model_validate(with_recommendation({**OTHER, **invalid}))
+            missing_unit = {key: value for key, value in OTHER.items() if key != "unit"}
+            with self.assertRaises(ValueError):
+                module.InvestigationReport.model_validate(with_recommendation(missing_unit))
 
     def test_runtime_persists_optional_restore_version_and_the_models_actual_recommendation(self):
         for recommendation in (RESTORATION, RESTORE_ACTION_ONLY, RESTORE_ACTION_ONLY_NULL, MEMORY):

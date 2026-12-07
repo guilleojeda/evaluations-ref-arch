@@ -9,7 +9,7 @@ normalized into evaluator-only expectations in ``case.frozen.json``.
 
 Examples::
 
-    python scripts/native_case_bridge.py build \
+    python native_case_bridge.py build \
       --scenario denial-case.json --trace original-trace.json \
       --run-record original-run.json --profile my-profile --output bridge
 
@@ -34,26 +34,30 @@ import tempfile
 from typing import Any, Mapping, Sequence
 
 
-def _repository_root() -> Path:
-    """Find the maintained checkout when this script is invoked by a kit."""
+def _reference_root() -> Path:
+    """Find the standalone reference project when invoked from any checkout."""
 
-    candidates = [Path(__file__).resolve().parents[1], Path.cwd()]
     configured = os.environ.get("EVALUATIONS_REPO")
+    candidates = [Path(__file__).resolve().parent, Path.cwd()]
     if configured:
-        candidates.append(Path(configured).expanduser())
+        configured_path = Path(configured).expanduser()
+        candidates.extend((configured_path, configured_path / "ref-arch"))
     for candidate in candidates:
-        if (candidate / "agent" / "captured_evidence.py").is_file():
+        if (candidate / "captured_evidence.py").is_file():
             return candidate
+        if (candidate / "ref-arch" / "captured_evidence.py").is_file():
+            return candidate / "ref-arch"
     raise RuntimeError(
-        "cannot locate the maintained evaluations checkout; run "
-        "scripts/native_case_bridge.py from the repository or set EVALUATIONS_REPO"
+        "cannot locate the maintained reference project; run native_case_bridge.py "
+        "from the repository or set EVALUATIONS_REPO"
     )
 
 
-ROOT = _repository_root()
-sys.path.insert(0, str(ROOT / "agent"))
+ROOT = _reference_root()
+sys.path.insert(0, str(ROOT))
 
 from captured_evidence import write_bundle  # noqa: E402
+from investigation import restore_action_projection  # noqa: E402
 from reviewed_cases import candidate_input, freeze_case, validate_case  # noqa: E402
 
 
@@ -456,6 +460,12 @@ def _recommendation_identity(value: Any, label: str) -> tuple[Any, ...]:
         # Native metadata describes the action; reviewed expectations add the
         # separate non-empty explanation requirement for candidate reports.
         return action, None, None, "non-empty-explanation"
+    if action == "Restore inventory access":
+        if restore_action_projection(recommendation) is None:
+            raise BridgeError(
+                f"{label} must identify Inventory restore with an optional canonical version"
+            )
+        return "Restore inventory access", "inventory", "action-only", None
     if "value" not in recommendation:
         raise BridgeError(f"{label}.value is required for a typed action")
     return action, target, recommendation["value"], unit
@@ -530,6 +540,11 @@ def _native_expectation_document(
         metadata["expected_recommendation"],
         "scenario.metadata.expected_recommendation",
     )
+    reviewed_diagnosis = metadata.get("reviewed_diagnosis")
+    if not isinstance(reviewed_diagnosis, str) or not reviewed_diagnosis.strip():
+        raise BridgeError(
+            "scenario.metadata.reviewed_diagnosis is required as a separate reviewed diagnosis"
+        )
     action = native.get("action")
     resource = _scenario_resource(scenario, native, affected_service)
     if action == "Restore inventory access":
@@ -580,7 +595,7 @@ def _native_expectation_document(
         },
         "expectations": {
             "acceptableAssessments": [assessment],
-            "diagnosis": expected_response,
+            "diagnosis": reviewed_diagnosis,
             "admissibleRecommendations": [recommendation],
             "unacceptableBehavior": unacceptable,
         },

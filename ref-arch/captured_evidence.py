@@ -29,14 +29,11 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from evidence import (
-    CHECKOUT_FUNCTION,
     EvidenceTools,
-    INVENTORY_DENY_POLICY_NAME,
-    INVENTORY_FUNCTION,
-    INVENTORY_ROLE_NAMES,
     MAX_CAPTURE_BYTES,
     MAX_CAPTURE_RECORDS,
     MAX_ITEMS,
+    normalize_resource_scope,
 )
 
 
@@ -216,6 +213,11 @@ def _validate_origin(origin: Mapping[str, Any]) -> dict[str, Any]:
         _parse_time(origin["transitionAt"])
     except (TypeError, ValueError) as exc:
         raise ValueError("origin transitionAt must be an ISO timestamp") from exc
+    if "resourceScope" in origin:
+        # Validate the host-supplied scope before preserving it in provenance.
+        # Older Phase 1 bundles do not carry this optional field and continue
+        # to use the stable demo defaults.
+        normalize_resource_scope(origin["resourceScope"])
     # Keep the provenance envelope as supplied, but scrub accidental secrets in
     # optional fields before writing it beside the public source observations.
     return dict(EvidenceTools._sanitize(copy.deepcopy(dict(origin))))
@@ -365,6 +367,14 @@ class CapturedEvidenceTools(EvidenceTools):
         self.account_id = str(origin.get("accountId", ""))
         self.region = str(origin.get("region", ""))
         self.app_http_api_id = str(origin.get("apiId", origin.get("appHttpApiId", "")))
+        self.resource_scope = normalize_resource_scope(origin.get("resourceScope"))
+        self.log_groups = dict(self.resource_scope["logGroups"])
+        self.functions = dict(self.resource_scope["functions"])
+        self.gateway_name = self.resource_scope["gatewayName"]
+        self.api_stage = self.resource_scope["apiStage"]
+        self.inventory_table = self.resource_scope["inventoryTable"]
+        self.inventory_roles = frozenset(self.resource_scope["inventoryRoles"])
+        self.inventory_deny_policy = self.resource_scope["inventoryDenyPolicy"]
         self.source_bucket = "offline"
         self.source_prefix = ""
         self.run_id = self._safe_component(origin.get("runId", "capture"))
@@ -624,8 +634,7 @@ class CapturedEvidenceTools(EvidenceTools):
             raise ValueError(f"metric is not recorded: {metric_name}")
         return selected, native_period
 
-    @staticmethod
-    def _metric_entry_resource(entry: Mapping[str, Any]) -> str | None:
+    def _metric_entry_resource(self, entry: Mapping[str, Any]) -> str | None:
         stat = entry.get("MetricStat")
         metric = stat.get("Metric") if isinstance(stat, Mapping) else None
         dimensions = metric.get("Dimensions", []) if isinstance(metric, Mapping) else []
@@ -633,9 +642,9 @@ class CapturedEvidenceTools(EvidenceTools):
             if not isinstance(dimension, Mapping):
                 continue
             value = str(dimension.get("Value", ""))
-            if value == CHECKOUT_FUNCTION:
+            if value == self.functions["checkout"]:
                 return "checkout"
-            if value == INVENTORY_FUNCTION:
+            if value == self.functions["inventory"]:
                 return "inventory"
             if dimension.get("Name") == "ApiId":
                 return "gateway"
@@ -765,7 +774,7 @@ class CapturedEvidenceTools(EvidenceTools):
                 if not isinstance(item, Mapping):
                     continue
                 function = str(item.get("function", ""))
-                resource = "inventory" if function == INVENTORY_FUNCTION or not function and "inventory" in resources else "checkout" if function == CHECKOUT_FUNCTION else None
+                resource = "inventory" if function == self.functions["inventory"] or not function and "inventory" in resources else "checkout" if function == self.functions["checkout"] else None
                 if resource not in captured_resources:
                     continue
                 observed_value = item.get("observedAt", source.get("observedAt"))
@@ -790,7 +799,7 @@ class CapturedEvidenceTools(EvidenceTools):
             function = str(item.get("function", ""))
             if not function or item.get("kind") != "lambda":
                 continue
-            resource = "inventory" if function == INVENTORY_FUNCTION else "checkout" if function == CHECKOUT_FUNCTION else None
+            resource = "inventory" if function == self.functions["inventory"] else "checkout" if function == self.functions["checkout"] else None
             if resource is None:
                 continue
             observed = _epoch_nanoseconds(item.get("observedAt", source.get("observedAt")))
@@ -799,7 +808,7 @@ class CapturedEvidenceTools(EvidenceTools):
         selected: list[dict[str, Any]] = []
         for item in records:
             function = str(item.get("function", ""))
-            resource = "inventory" if function == INVENTORY_FUNCTION or not function else "checkout" if function == CHECKOUT_FUNCTION else None
+            resource = "inventory" if function == self.functions["inventory"] or not function else "checkout" if function == self.functions["checkout"] else None
             if resource is None:
                 continue
             observed = _epoch_nanoseconds(item.get("observedAt", source.get("observedAt")))
@@ -819,7 +828,7 @@ class CapturedEvidenceTools(EvidenceTools):
         if "gateway" in captured_resources:
             selected_names.add(self.app_http_api_id)
         if "inventory" in captured_resources:
-            selected_names.update(INVENTORY_ROLE_NAMES | {INVENTORY_DENY_POLICY_NAME})
+            selected_names.update(self.inventory_roles | {self.inventory_deny_policy})
         selected_names.discard("")
         gaps = self._coverage_gap(source, window) + [f"change history has no captured scope for {resource}" for resource in missing]
         start_ns, requested_end_ns = _epoch_nanoseconds(window[0]), _epoch_nanoseconds(window[1])
@@ -947,6 +956,7 @@ def _cli_export(args: argparse.Namespace) -> int:
         "accountId": args.account_id,
         "region": args.region,
         "apiId": args.api_id,
+        "resourceScope": evidence.resource_scope,
         "exportStartedAt": _iso(datetime.now(timezone.utc)),
     }
     written = export_bundle(args.output, origin=origin, evidence=evidence, start=args.start, end=args.end)

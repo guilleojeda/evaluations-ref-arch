@@ -38,10 +38,60 @@ VALID_CANDIDATE_IDS = frozenset(("faulty", "repaired"))
 RUN_SECONDS = 240
 MAX_TOOL_CALLS = 12
 TRACE_SCOPE = "strands.telemetry.tracer"
+# Legacy descriptor values retained for historical receipts and package tests;
+# live preflight resolves the caller's explicit AWS/OTel environment instead.
 EVALUATION_LOG_GROUP = "/aws/bedrock-agentcore/incident-triage-evaluation"
 AWS_ACCOUNT_ID = "027224425948"
 TRACE_ENDPOINT = "https://xray.us-east-1.amazonaws.com/v1/traces"
 MAX_JSON_BYTES = 8 * 1024 * 1024
+
+
+def _telemetry_setting(settings: Mapping[str, Any] | None, *names: str) -> str | None:
+    """Read an explicit telemetry setting, accepting JSON/env spellings."""
+
+    if settings is not None:
+        for name in names:
+            value = settings.get(name)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return None
+
+
+def _telemetry_contract(settings: Mapping[str, Any] | None = None) -> dict[str, str]:
+    """Resolve the trusted evaluation telemetry boundary.
+
+    The runner never chooses an account, log group, stream, or trace endpoint
+    from a module constant.  The workflow supplies them through environment
+    variables (or an explicit caller mapping); the legacy constants remain
+    exported only for old package/test descriptors.
+    """
+
+    account = _telemetry_setting(settings, "accountId") or os.environ.get("AWS_ACCOUNT_ID", "").strip()
+    region = _telemetry_setting(settings, "region") or os.environ.get("AWS_REGION", "").strip()
+    default_region = os.environ.get("AWS_DEFAULT_REGION", "").strip()
+    if not account or not re.fullmatch(r"[0-9]{12}", account):
+        raise ValueError("evaluation telemetry account identity is missing or invalid")
+    if not region or not re.fullmatch(r"[a-z]{2}(?:-gov|-iso|-isob)?-[a-z]+-[0-9]", region):
+        raise ValueError("evaluation telemetry region identity is missing or invalid")
+    if default_region and default_region != region:
+        raise ValueError("AWS_DEFAULT_REGION does not match the evaluation telemetry region")
+    return {
+        "accountId": account,
+        "region": region,
+        "logGroup": _telemetry_setting(settings, "logGroup") or os.environ.get("AGENT_EVALUATION_LOG_GROUP", "").strip(),
+        "traceEndpoint": _telemetry_setting(settings, "traceEndpoint") or os.environ.get("AGENT_EVALUATION_TRACE_ENDPOINT", "").strip(),
+        "traceStream": _telemetry_setting(settings, "traceStream") or os.environ.get("AGENT_EVALUATION_TRACE_STREAM", "spans").strip(),
+    }
+
+
+def _model_region(explicit: str | None = None) -> str:
+    value = (explicit or os.environ.get("AGENT_EVALUATION_REGION", "").strip()
+             or os.environ.get("AWS_REGION", "").strip()
+             or os.environ.get("AWS_DEFAULT_REGION", "").strip()
+             or "us-east-1")
+    if not re.fullmatch(r"[a-z]{2}(?:-gov|-iso|-isob)?-[a-z]+-[0-9]", value):
+        raise ValueError("model region identity is missing or invalid")
+    return value
 
 AGENT_DIRECTORY = Path(__file__).resolve().parent
 SOURCE_FILES = (
@@ -267,16 +317,32 @@ def _parse_headers(value: str) -> dict[str, str]:
     return headers
 
 
-def _verify_exporter_setup() -> Any:
+def _verify_exporter_setup(telemetry_settings: Mapping[str, Any] | None = None) -> Any:
     """Reject production runs that cannot export the approved CloudWatch trace."""
 
+    telemetry = _telemetry_contract(telemetry_settings)
+    region = telemetry["region"]
+    expected_endpoint = telemetry["traceEndpoint"] or f"https://xray.{region}.amazonaws.com/v1/traces"
+    resource_attributes: dict[str, str] = {}
+    for entry in os.environ.get("OTEL_RESOURCE_ATTRIBUTES", "").split(","):
+        key, separator, value = entry.strip().partition("=")
+        if separator:
+            resource_attributes[key.strip()] = value.strip()
+    # The workflow can bind the destination explicitly, or the destination
+    # can be taken from the OTEL resource attributes already exported by the
+    # launcher.  In both cases the resource and request header must agree.
+    expected_log_group = telemetry["logGroup"] or resource_attributes.get("aws.log.group.names", "")
+    if not expected_log_group:
+        raise ValueError("production telemetry exporter setup is incomplete: evaluation log group is missing")
+    if not telemetry["traceStream"] or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", telemetry["traceStream"]):
+        raise ValueError("production telemetry exporter setup is incomplete: evaluation log stream is invalid")
     required_equal = {
         "AGENT_OBSERVABILITY_ENABLED": "true",
         "AWS_GENAI_CONTENT_EXTRACTION_OPT_OUT": "true",
         "OTEL_PYTHON_DISTRO": "aws_distro",
         "OTEL_PYTHON_CONFIGURATOR": "aws_configurator",
-        "AWS_REGION": "us-east-1",
-        "AWS_DEFAULT_REGION": "us-east-1",
+        "AWS_REGION": region,
+        "AWS_DEFAULT_REGION": region,
         "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
         "OTEL_TRACES_EXPORTER": "otlp",
         "OTEL_LOGS_EXPORTER": "none",
@@ -284,24 +350,19 @@ def _verify_exporter_setup() -> Any:
         "OTEL_TRACES_SAMPLER": "always_on",
     }
     missing = [name for name, expected in required_equal.items() if os.environ.get(name) != expected]
-    if os.environ.get("AWS_ACCOUNT_ID") != AWS_ACCOUNT_ID:
+    if os.environ.get("AWS_ACCOUNT_ID") != telemetry["accountId"]:
         missing.append("AWS_ACCOUNT_ID")
-    resource_attributes: dict[str, str] = {}
-    for entry in os.environ.get("OTEL_RESOURCE_ATTRIBUTES", "").split(","):
-        key, separator, value = entry.strip().partition("=")
-        if separator:
-            resource_attributes[key.strip()] = value.strip()
     traces_headers = _parse_headers(os.environ.get("OTEL_EXPORTER_OTLP_TRACES_HEADERS", ""))
     if not resource_attributes.get("service.name"):
         missing.append("OTEL_RESOURCE_ATTRIBUTES.service.name")
-    if resource_attributes.get("aws.log.group.names") != EVALUATION_LOG_GROUP:
+    if resource_attributes.get("aws.log.group.names") != expected_log_group:
         missing.append("OTEL_RESOURCE_ATTRIBUTES.aws.log.group.names")
-    if traces_headers.get("x-aws-log-group") != EVALUATION_LOG_GROUP:
+    if traces_headers.get("x-aws-log-group") != expected_log_group:
         missing.append("OTEL_EXPORTER_OTLP_TRACES_HEADERS.x-aws-log-group")
-    if traces_headers.get("x-aws-log-stream") != "spans":
+    if traces_headers.get("x-aws-log-stream") != telemetry["traceStream"]:
         missing.append("OTEL_EXPORTER_OTLP_TRACES_HEADERS.x-aws-log-stream")
     trace_endpoint = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
-    if trace_endpoint is None or trace_endpoint.rstrip("/") != TRACE_ENDPOINT:
+    if trace_endpoint is None or trace_endpoint.rstrip("/") != expected_endpoint.rstrip("/"):
         missing.append("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
     trace_protocol = os.environ.get("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL")
     if trace_protocol is not None and trace_protocol != "http/protobuf":
@@ -331,7 +392,10 @@ def _verify_exporter_setup() -> Any:
     return provider
 
 
-def _configure_packaged_exporter(launcher_provider: Any) -> Any:
+def _configure_packaged_exporter(
+    launcher_provider: Any,
+    telemetry_settings: Mapping[str, Any] | None = None,
+) -> Any:
     """Install the signed ADOT exporter using the Runtime ZIP's OTel modules.
 
     The ``opentelemetry-instrument`` launcher necessarily initializes a
@@ -357,7 +421,7 @@ def _configure_packaged_exporter(launcher_provider: Any) -> Any:
     # preflight boundary; it is never mutated or shut down here.
     try:
         AwsOpenTelemetryConfigurator().configure()
-        return _verify_exporter_setup()
+        return _verify_exporter_setup(telemetry_settings)
     except BaseException:
         # The ADOT configurator may install a provider before a later
         # validation/import fails. Close only that package-owned provider;
@@ -547,6 +611,8 @@ def run_captured_case(
     dependency_root: str | Path | None = None,
     dependency_modules: Sequence[str] = (),
     runtime_origin: Mapping[str, Any] | None = None,
+    telemetry_settings: Mapping[str, Any] | None = None,
+    region_name: str | None = None,
     trusted_runner: bool = False,
     progress_callback: Any = None,
 ) -> Path:
@@ -589,7 +655,7 @@ def run_captured_case(
             # before this function starts. Validate it while its host modules
             # are still available, then preserve that provider while the
             # package dependency scope is swapped.
-            provider = _verify_exporter_setup()
+            provider = _verify_exporter_setup(telemetry_settings)
 
         if trusted_runner:
             # The development driver itself is already executing an accepted
@@ -623,6 +689,8 @@ def run_captured_case(
                 dependency_root=selected_dependency_root,
                 dependency_modules=dependency_modules,
                 runtime_origin=runtime_origin,
+                telemetry_settings=telemetry_settings,
+                region_name=region_name,
                 progress_callback=progress_callback,
                 runner_source=(
                     Path(__file__).read_bytes()
@@ -645,6 +713,8 @@ def run_captured_case(
             dependency_root=selected_dependency_root,
             dependency_modules=dependency_modules,
             runtime_origin=runtime_origin,
+            telemetry_settings=telemetry_settings,
+            region_name=region_name,
         ))
 
 
@@ -726,6 +796,8 @@ def _run_packaged_case_process(
     dependency_root: Path,
     dependency_modules: Sequence[str],
     runtime_origin: Mapping[str, Any] | None,
+    telemetry_settings: Mapping[str, Any] | None = None,
+    region_name: str | None = None,
     progress_callback: Any,
     runner_source: bytes,
 ) -> Path:
@@ -754,6 +826,8 @@ def _run_packaged_case_process(
                 "dependencyRoot": str(dependency_root),
                 "dependencyModules": list(dependency_modules),
                 "runtimeOrigin": dict(runtime_origin) if runtime_origin is not None else None,
+                "telemetrySettings": dict(telemetry_settings) if telemetry_settings is not None else None,
+                "regionName": region_name,
                 "parentWatchdogFd": parent_watchdog_read,
             },
         )
@@ -871,7 +945,10 @@ def _run_packaged_case_child(request: Mapping[str, Any], *, progress_callback: A
     with _package_process_imports(agent_source, dependency_root=dependency_root):
         # This child has no inherited trusted provider.  Configure the signed
         # package exporter after its exact dependency path is established.
-        provider = _configure_packaged_exporter(None)
+        telemetry_settings = request.get("telemetrySettings")
+        if telemetry_settings is not None and not isinstance(telemetry_settings, Mapping):
+            raise ValueError("package child telemetry settings are malformed")
+        provider = _configure_packaged_exporter(None, telemetry_settings)
         return Path(_run_snapshot(
             staging=staging,
             staged_case=staged_case,
@@ -887,6 +964,8 @@ def _run_packaged_case_child(request: Mapping[str, Any], *, progress_callback: A
             dependency_root=dependency_root,
             dependency_modules=request.get("dependencyModules", ()),
             runtime_origin=dict(runtime_origin) if runtime_origin is not None else None,
+            telemetry_settings=dict(telemetry_settings) if telemetry_settings is not None else None,
+            region_name=request.get("regionName"),
             package_process=True,
         ))
 
@@ -1191,6 +1270,8 @@ def _run_snapshot(
     dependency_root: Path | None,
     dependency_modules: Sequence[str],
     runtime_origin: Mapping[str, Any] | None,
+    telemetry_settings: Mapping[str, Any] | None = None,
+    region_name: str | None = None,
     package_process: bool = False,
 ) -> Path:
     agent_source = staging / "source" / "agent"
@@ -1334,7 +1415,7 @@ def _run_snapshot(
                 # imports. Rebuild its exporter with the package's own OTel
                 # classes to keep SpanKind/resource/encoder identities
                 # consistent across the genuine Runtime dependency scope.
-                provider = _configure_packaged_exporter(provider)
+                provider = _configure_packaged_exporter(provider, telemetry_settings)
                 packaged_provider = True
             elif provider is None:
                 provider = trace.get_tracer_provider()
@@ -1392,7 +1473,7 @@ def _run_snapshot(
             try:
                 agent, bounded_model = create_agent(
                     evidence,
-                    region_name="us-east-1",
+                    region_name=_model_region(region_name),
                     deadline_monotonic=deadline,
                     cancel_signal=cancel_signal,
                     trace_attributes=trace_attributes,

@@ -25,7 +25,7 @@ from support.prompt_fixture import materialize_faulty_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "agent"))
+sys.path.insert(0, str(ROOT / "ref-arch"))
 
 from reviewed_cases import freeze_case, load_frozen_case  # noqa: E402
 from captured_evidence import write_bundle as write_captured_bundle  # noqa: E402
@@ -226,7 +226,7 @@ class CapturedBaselineAcceptance(unittest.TestCase):
         root = Path(self.directory.name)
         import captured_execution
         self.agent_source = materialize_faulty_source(
-            ROOT / "agent",
+            ROOT / "ref-arch",
             root,
             ROOT / "tests/fixtures/phase20_faulty_prompt.py",
         )
@@ -347,7 +347,7 @@ class CapturedBaselineAcceptance(unittest.TestCase):
     def test_snapshot_model_identity_accepts_only_current_or_retained_source_model(self):
         from captured_execution import _snapshot_model_id
 
-        source = (ROOT / "agent" / "investigation.py").read_bytes()
+        source = (ROOT / "ref-arch" / "investigation.py").read_bytes()
         self.assertEqual(MODEL_ID, _snapshot_model_id({"agent/investigation.py": source}))
         historical = source.replace(
             b'MODEL_ID = "us.anthropic.claude-opus-5-5"',
@@ -458,7 +458,7 @@ class CapturedBaselineAcceptance(unittest.TestCase):
         env = {name: value for name, value in os.environ.items() if not name.startswith("AWS_")}
         env.update(AWS_CONFIG_FILE=os.devnull, AWS_SHARED_CREDENTIALS_FILE=os.devnull, AWS_EC2_METADATA_DISABLED="true")
         result = subprocess.run(
-            [sys.executable, str(ROOT / "agent" / "evaluate_case.py"), "show", "--run", str(run_dir)],
+            [sys.executable, str(ROOT / "ref-arch" / "evaluate_case.py"), "show", "--run", str(run_dir)],
             cwd=ROOT, env=env, capture_output=True, text=True, timeout=15,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -767,7 +767,7 @@ class CapturedBaselineAcceptance(unittest.TestCase):
         )
         result = subprocess.run(
             [
-                sys.executable, str(ROOT / "agent" / "evaluate_case.py"), "run",
+                sys.executable, str(ROOT / "ref-arch" / "evaluate_case.py"), "run",
                 "--case", str(self.frozen), "--bundle", str(self.bundle),
                 "--output-root", str(self.output_root),
             ],

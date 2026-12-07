@@ -46,7 +46,7 @@ test('both selector promotions use the ordinary push routes and a mixed prompt c
     }));
   }
 
-  const initial = commit({ 'agent/prompt.py': 'faulty source' });
+  const initial = commit({ 'ref-arch/prompt.py': 'faulty source' });
   const feature = commit({
     'agent/alarm_adapter.py': 'route from selection',
     'infrastructure/agent/stack.ts': 'selector settings and legacy env',
@@ -67,7 +67,7 @@ test('both selector promotions use the ordinary push routes and a mixed prompt c
   assert.equal(infra.reconcile_after_gate, 'false');
   assert.equal(infra.reference_setup, 'false');
 
-  const newPrompt = commit({ 'agent/prompt.py': 'changed candidate' });
+  const newPrompt = commit({ 'ref-arch/prompt.py': 'changed candidate' });
   const withPrompt = pushRoute(feature, newPrompt);
   assert.equal(withPrompt.agent_infrastructure_only, 'false');
   assert.equal(withPrompt.qualification_required, 'true');

@@ -20,7 +20,7 @@ from botocore.exceptions import ClientError
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
-AGENT = ROOT / "agent"
+AGENT = ROOT / "ref-arch"
 if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
 if str(AGENT) not in sys.path:
@@ -31,7 +31,7 @@ from reviewed_cases import freeze_case  # noqa: E402
 
 
 def load_qualifier():
-    spec = importlib.util.spec_from_file_location("phase20_qualify_manifest", ROOT / "scripts/qualify-repaired.py")
+    spec = importlib.util.spec_from_file_location("phase20_qualify_manifest", ROOT / "ref-arch/qualify-repaired.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

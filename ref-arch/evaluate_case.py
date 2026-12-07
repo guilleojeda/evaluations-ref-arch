@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import time
@@ -44,6 +45,8 @@ from evaluation_telemetry import (
 )
 
 
+# Legacy exported values support retained receipt fixtures only. Cloud paths
+# resolve the caller's explicit account/region or the reviewed evaluator ARN.
 ACCOUNT = "027224425948"
 REGION = "us-east-1"
 LOG_GROUP = "/aws/bedrock-agentcore/incident-triage-evaluation"
@@ -51,6 +54,33 @@ DIMENSIONS = {"diagnosis_support", "evidence_grounding"}
 SEMANTIC_MODES = (MULTI_MODE, SINGLE_MODE)
 AWS_CONFIG = Config(connect_timeout=5, read_timeout=15, retries={"total_max_attempts": 1})
 EVALUATE_CONFIG = Config(connect_timeout=5, read_timeout=180, retries={"total_max_attempts": 1})
+
+
+def _evaluation_account(explicit: str | None = None) -> str:
+    configured = os.environ.get("AGENT_EVALUATION_ACCOUNT_ID", "").strip() or os.environ.get("AWS_ACCOUNT_ID", "").strip()
+    if configured and explicit and configured != explicit:
+        raise ValueError("evaluator account does not match the explicit evaluation account")
+    value = configured or explicit or ""
+    if not value.isdigit() or len(value) != 12:
+        raise ValueError("evaluation account identity is missing or invalid")
+    return value
+
+
+def _evaluation_region(explicit: str | None = None) -> str:
+    configured = os.environ.get("AGENT_EVALUATION_REGION", "").strip() or os.environ.get("AWS_REGION", "").strip()
+    if configured and explicit and configured != explicit:
+        raise ValueError("evaluator region does not match the explicit evaluation region")
+    value = configured or explicit or ""
+    if not value or not re.fullmatch(r"[a-z]{2}(?:-gov|-iso|-isob)?-[a-z]+-[0-9]", value):
+        raise ValueError("evaluation region identity is missing or invalid")
+    return value
+
+
+def _evaluation_log_group() -> str:
+    value = os.environ.get("AGENT_EVALUATION_LOG_GROUP", "").strip() or os.environ.get("EVALUATION_LOG_GROUP", "").strip() or LOG_GROUP
+    if not value or any(ord(char) < 0x20 or ord(char) == 0x7F for char in value):
+        raise ValueError("evaluation telemetry log group is missing or invalid")
+    return value
 
 
 def _now() -> str:
@@ -82,14 +112,27 @@ def _write(path: Path, value: dict[str, Any]) -> None:
             temp.unlink(missing_ok=True)
 
 
-def _aws() -> boto3.Session:
-    session = boto3.Session(region_name=REGION)
-    if session.client("sts", config=AWS_CONFIG).get_caller_identity()["Account"] != ACCOUNT:
+def _pin_location(pin: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    arn = pin.get("evaluatorArn") if isinstance(pin, Mapping) else None
+    match = re.fullmatch(r"arn:aws:bedrock-agentcore:([^:]+):([0-9]{12}):evaluator/[A-Za-z0-9._-]+", arn or "")
+    return (match.group(2), match.group(1)) if match else (None, None)
+
+
+def _aws(*, account: str | None = None, region: str | None = None) -> boto3.Session:
+    expected_account = _evaluation_account(account)
+    session = boto3.Session(region_name=_evaluation_region(region))
+    if session.client("sts", config=AWS_CONFIG).get_caller_identity()["Account"] != expected_account:
         raise ValueError("evaluation credentials resolved to the wrong account")
     return session
 
 
-def _configured(control: Any, pin: dict[str, Any]) -> dict[str, Any]:
+def _configured(
+    control: Any,
+    pin: dict[str, Any],
+    *,
+    account: str | None = None,
+    region: str | None = None,
+) -> dict[str, Any]:
     evaluator_id = pin.get("evaluatorId")
     mode = pin.get("evaluatorMode", DEFAULT_MODE)
     if mode not in SEMANTIC_MODES:
@@ -99,7 +142,10 @@ def _configured(control: Any, pin: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("reviewed evaluator definition differs from its configuration digest")
     if not isinstance(evaluator_id, str) or not evaluator_id:
         raise ValueError("reviewed evaluator ID is missing")
-    arn = f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:evaluator/{evaluator_id}"
+    pin_account, pin_region = _pin_location(pin)
+    expected_account = _evaluation_account(account or pin_account)
+    expected_region = _evaluation_region(region or pin_region)
+    arn = f"arn:aws:bedrock-agentcore:{expected_region}:{expected_account}:evaluator/{evaluator_id}"
     if arn != pin.get("evaluatorArn"):
         raise ValueError("reviewed evaluator ARN differs from its ID, Region or account")
     actual = control.get_evaluator(evaluatorId=evaluator_id, includedData="ALL_DATA")
@@ -314,14 +360,15 @@ def _score(
             return getattr(self._client, name)
 
     try:
-        session = _aws()
+        evaluator_account, evaluator_region = _pin_location(pin)
+        session = _aws(account=evaluator_account, region=evaluator_region)
         control = session.client("bedrock-agentcore-control", config=AWS_CONFIG)
-        before = _configured(control, pin)
+        before = _configured(control, pin, account=evaluator_account, region=evaluator_region)
         pending["evaluatorConfiguration"] = before
         pending["phase"] = "waiting_for_telemetry"
         _write(receipt, pending)
         fetch = CloudWatchSession(
-            session.client("logs", config=AWS_CONFIG), LOG_GROUP,
+            session.client("logs", config=AWS_CONFIG), _evaluation_log_group(),
             started_at=record["startedAt"], finished_at=record["finishedAt"],
         )
         result = score_execution(
@@ -381,9 +428,10 @@ def _calibrate(
         raise ValueError(f"reviewed evaluator mode is unsupported: {mode!r}")
     if requested_mode is not None and requested_mode != mode:
         raise ValueError("requested semantic evaluator mode does not match the pinned evaluator descriptor")
-    session = _aws()
+    evaluator_account, evaluator_region = _pin_location(pin)
+    session = _aws(account=evaluator_account, region=evaluator_region)
     control = session.client("bedrock-agentcore-control", config=AWS_CONFIG)
-    before = _configured(control, pin)
+    before = _configured(control, pin, account=evaluator_account, region=evaluator_region)
     receipt, pending, operation_lock = _new_attempt(output, execution={
         "kind": "calibration_control",
         "controlId": fixture["id"],

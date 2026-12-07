@@ -148,10 +148,10 @@ test('documentation-only changes stay outside consumed runtime and evaluation in
     for (const [path, expected, message] of [
       ['docs/deployment.md', [], 'operator documentation is not a component input'],
       ['docs/evaluations.md', [], 'evaluation prose is not itself a model input'],
-      ['agent/prompt.py', ['agent'], 'the packaged prompt is consumed at runtime'],
-      ['agent/agent-manifest.json', ['agent'], 'the packaged identity manifest is consumed at runtime'],
-      ['agent/reviewed_cases.py', ['agent'], 'reviewed cases are consumed by evaluation'],
-      ['agent/deterministic_checks.py', ['agent'], 'the deterministic policy is consumed by evaluation'],
+      ['ref-arch/prompt.py', ['agent'], 'the packaged prompt is consumed at runtime'],
+      ['ref-arch/agent-manifest.json', ['agent'], 'the packaged identity manifest is consumed at runtime'],
+      ['ref-arch/reviewed_cases.py', ['agent'], 'reviewed cases are consumed by evaluation'],
+      ['ref-arch/deterministic_checks.py', ['agent'], 'the deterministic policy is consumed by evaluation'],
       ['tests/phase18_strands_experiment_test.py', ['app', 'controller', 'agent'], 'tests remain offline component-build inputs'],
     ]) {
       const candidate = repository.commit(path);
@@ -172,7 +172,7 @@ test('agent infrastructure-only changes retain stack reconciliation without cand
     assert.equal(repository.agentInfrastructureOnly(previous, infrastructure), 'true');
     const adapter = repository.commit('agent/alarm_adapter.py');
     assert.equal(repository.agentInfrastructureOnly(infrastructure, adapter), 'true');
-    const candidate = repository.commit('agent/prompt.py');
+    const candidate = repository.commit('ref-arch/prompt.py');
     assert.equal(repository.agentInfrastructureOnly(adapter, candidate), 'false');
   } finally {
     rmSync(repository.directory, { recursive: true, force: true });
@@ -328,7 +328,7 @@ test('quality gate and protected publication use isolated roles, dependencies, a
   const digestPosition = runStepIndex(publication, /(?:sha256sum|sha256|artifactSha256)/i);
   const privateReadPosition = stepIndex(publication, /PHASE20_EVALUATION_ROLE_ARN/);
   const publisherCredentialPosition = stepIndex(publication, /role-to-assume:\s*\$\{\{\s*env\.PHASE20_PUBLISHER_ROLE_ARN/);
-  requireMatch(publication, /scripts\/qualify-repaired\.py verify-private/,
+  requireMatch(publication, /ref-arch\/qualify-repaired\.py verify-private/,
     'publication must run the full private review verifier');
   assert.ok(downloadPosition >= 0 && downloadPosition < digestPosition && privateReadPosition < publisherCredentialPosition && digestPosition < publisherCredentialPosition,
     'publication must download and verify the pending artifact before publishing credentials');

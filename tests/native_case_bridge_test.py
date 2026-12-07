@@ -9,11 +9,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts import native_case_bridge as bridge
+import native_case_bridge as bridge
 from agentcore_evaluation import case_assertions
 from captured_evidence import CapturedEvidenceTools, write_bundle
 from evidence import INVENTORY_FUNCTION
-from scripts.native_case_bridge import (
+from native_case_bridge import (
     BridgeError,
     _merge_sources,
     _native_expectation_document,
@@ -22,6 +22,9 @@ from scripts.native_case_bridge import (
     _scenario,
     _verify_native_recommendation,
 )
+
+
+PUBLIC_EXAMPLE = Path(__file__).resolve().parents[1] / "ref-arch" / "examples" / "inventory-denial"
 
 
 class NativeCaseBridgeTest(unittest.TestCase):
@@ -325,7 +328,7 @@ class NativeCaseBridgeTest(unittest.TestCase):
         from reviewed_cases import load_frozen_case
 
         source_dir = Path(self.temp.name)
-        evidence_path = Path("examples/inventory-denial/evidence.json")
+        evidence_path = PUBLIC_EXAMPLE / "evidence.json"
         origin = json.loads(evidence_path.read_text(encoding="utf-8"))["origin"]
         trace_path = source_dir / "original-trace.json"
         trace_path.write_text(
@@ -430,7 +433,7 @@ class NativeCaseBridgeTest(unittest.TestCase):
                     {"action": "Restore inventory access", "target": "inventory", "value": "999", "unit": "version"},
                     {"action": "Increase memory", "target": "inventory", "value": 512, "unit": "MB"},
                 ):
-                    report = json.loads(Path("examples/inventory-denial/report.json").read_text(encoding="utf-8"))
+                    report = json.loads((PUBLIC_EXAMPLE / "report.json").read_text(encoding="utf-8"))
                     report["recommendation"] = actual
                     result = check_report(report, loaded)
                     findings = result["findings"]
@@ -444,7 +447,7 @@ class NativeCaseBridgeTest(unittest.TestCase):
                         self.assertEqual("fail", findings["target_value"]["verdict"])
 
     def test_exact_native_response_stays_in_frozen_evaluator_input_only(self) -> None:
-        case = json.loads(Path("examples/inventory-denial/case.json").read_text(encoding="utf-8"))
+        case = json.loads((PUBLIC_EXAMPLE / "case.json").read_text(encoding="utf-8"))
         expected_response = "Exact audience wording: preserve the recovered access policy."
         case["expectations"]["diagnosis"] = expected_response
         case_path = Path(self.temp.name) / "case.json"
@@ -452,13 +455,13 @@ class NativeCaseBridgeTest(unittest.TestCase):
         case_path.write_text(json.dumps(case), encoding="utf-8")
         bridge.freeze_case(
             case_path,
-            Path("examples/inventory-denial/evidence.json"),
+            PUBLIC_EXAMPLE / "evidence.json",
             frozen_path,
         )
         frozen = json.loads(frozen_path.read_text(encoding="utf-8"))
         candidate = bridge.candidate_input(
             frozen_path,
-            Path("examples/inventory-denial/evidence.json"),
+            PUBLIC_EXAMPLE / "evidence.json",
         )
         self.assertEqual(frozen["case"]["expectations"]["diagnosis"], expected_response)
         self.assertNotIn(expected_response, json.dumps(candidate, ensure_ascii=False))

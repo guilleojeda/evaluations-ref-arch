@@ -19,7 +19,7 @@ from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
 from strands import Agent
 
-from evidence import EvidenceTools
+from evidence import EvidenceTools, normalize_resource_scope
 from investigation import (
     MAX_MODEL_REQUESTS,
     MAX_TOOL_CALLS,
@@ -38,6 +38,7 @@ from prompt import PROMPT_SHA256
 
 PREPARED_CANDIDATES = frozenset({"faulty", "repaired"})
 RUNTIME_ARN_PREFIX = "arn:aws:bedrock-agentcore:"
+DEFAULT_RUNTIME_NAME = "IncidentTriageDemoAgent"
 MANIFEST_PATH = Path(__file__).with_name("agent-manifest.json")
 
 
@@ -101,6 +102,8 @@ def _config() -> dict[str, str]:
         "AGENT_ARTIFACT_SHA256",
         "AGENT_ENDPOINT_NAME",
         "AGENT_APP_HTTP_API_ID",
+        "AGENT_RUNTIME_NAME",
+        "AGENT_RESOURCE_SCOPE_JSON",
     )
     values: dict[str, str] = {}
     for name in required:
@@ -112,13 +115,31 @@ def _config() -> dict[str, str]:
     if model_id != MODEL_ID:
         raise InvalidInvocation("runtime model does not match the approved initial profile")
     values["AGENT_MODEL_ID"] = model_id
+    runtime_name = values["AGENT_RUNTIME_NAME"]
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,63}", runtime_name):
+        raise InvalidInvocation("runtime name is invalid")
+    values["AGENT_RUNTIME_NAME"] = runtime_name
+    try:
+        scope = json.loads(values["AGENT_RESOURCE_SCOPE_JSON"])
+        normalize_resource_scope(scope)
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise InvalidInvocation("runtime resource scope is invalid") from exc
     candidate = values["AGENT_CANDIDATE_ID"]
     if candidate not in PREPARED_CANDIDATES or values["AGENT_ENDPOINT_NAME"] != candidate:
         raise InvalidInvocation("runtime candidate and named endpoint must match a prepared pair")
     return values
 
 
-def _arn_for_runtime(value: Any, account_id: str, region: str) -> str:
+def _resource_scope(config: Mapping[str, str]) -> Mapping[str, Any]:
+    raw = config.get("AGENT_RESOURCE_SCOPE_JSON", "")
+    try:
+        scope = json.loads(raw)
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise InvalidInvocation("runtime resource scope is invalid") from exc
+    return normalize_resource_scope(scope)
+
+
+def _arn_for_runtime(value: Any, account_id: str, region: str, runtime_name: str = DEFAULT_RUNTIME_NAME) -> str:
     if not isinstance(value, str) or not value.startswith(RUNTIME_ARN_PREFIX):
         raise InvalidInvocation("deployment Runtime ARN is invalid")
     parts = value.split(":", 5)
@@ -129,7 +150,7 @@ def _arn_for_runtime(value: Any, account_id: str, region: str) -> str:
         or parts[2] != "bedrock-agentcore"
         or parts[3] != region
         or parts[4] != account_id
-        or not re.fullmatch(r"runtime/IncidentTriageDemoAgent-[A-Za-z0-9_-]+", parts[5])
+        or not re.fullmatch(rf"runtime/{re.escape(runtime_name)}-[A-Za-z0-9_-]+", parts[5])
     ):
         raise InvalidInvocation("deployment Runtime ARN is outside the configured account")
     return value
@@ -159,7 +180,9 @@ def _validate_invocation(payload: Any, context: RequestContext) -> tuple[dict[st
 
     if set(deployment) != {"runtimeArn", "runtimeVersion", "endpointName", "sourceRevision", "artifactSha256"}:
         raise InvalidInvocation("deployment attestation has an unexpected shape")
-    runtime_arn = _arn_for_runtime(deployment.get("runtimeArn"), config["AGENT_ACCOUNT_ID"], config["AGENT_REGION"])
+    runtime_arn = _arn_for_runtime(
+        deployment.get("runtimeArn"), config["AGENT_ACCOUNT_ID"], config["AGENT_REGION"], config["AGENT_RUNTIME_NAME"]
+    )
     version = deployment.get("runtimeVersion")
     if not isinstance(version, str) or not re.fullmatch(r"[1-9][0-9]*", version):
         raise InvalidInvocation("deployment Runtime version is not verified")
@@ -218,6 +241,7 @@ def _new_evidence(
         started_at=started_at,
         deadline_monotonic=deadline_monotonic,
         charge_tool_call=charge_tool_call,
+        resource_scope=_resource_scope(config),
     )
 
 
@@ -332,6 +356,9 @@ def _start_claim(
         "deadlineAt": deadline_at,
         "originatingEvent": dict(event),
     }
+    scope = _resource_scope(config)
+    if scope is not None:
+        item["resourceScope"] = dict(scope)
     try:
         table.put_item(
             Item=item,
@@ -399,6 +426,9 @@ def _trace_reference(
     }
     if trace_id:
         reference["traceId"] = trace_id
+    scope = _resource_scope(config)
+    if scope is not None:
+        reference["resourceScope"] = dict(scope)
     return reference
 
 

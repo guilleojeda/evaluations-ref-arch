@@ -7,7 +7,9 @@ import sys
 from tempfile import TemporaryDirectory
 
 EXAMPLE = Path(__file__).resolve().parent
-sys.path.insert(0, str(EXAMPLE.parents[1] / "agent"))
+REFERENCE_ROOT = EXAMPLE.parents[1]
+if str(REFERENCE_ROOT) not in sys.path:
+    sys.path.insert(0, str(REFERENCE_ROOT))
 
 from deterministic_checks import FINDINGS, check_report
 from reviewed_cases import freeze_case, load_frozen_case
@@ -66,7 +68,7 @@ def main():
     for name in FINDINGS:
         finding = findings[name]
         verdict = finding["verdict"] or finding["status"]
-        reason = f" - {finding['reason']}" if verdict != "pass" else ""
+        reason = f" - {finding['reason']}" if verdict != "pass" or name == "target_value" else ""
         print(f"{verdict.upper():<10} {name}{reason}")
 
     verdict, code = report_verdict([findings[name]["verdict"] for name in REPORT_ONLY_FINDINGS])

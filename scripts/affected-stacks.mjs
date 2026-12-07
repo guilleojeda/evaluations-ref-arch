@@ -38,6 +38,10 @@ function componentPath(path, component) {
     || path.startsWith(`infrastructure/${component}/`);
 }
 
+function referencePath(path) {
+  return path === 'ref-arch' || path.startsWith('ref-arch/');
+}
+
 function documentationPath(path) {
   return /(?:^|\/)(?:README(?:\.[^/]*)?|[^/]+\.(?:md|mdx|rst|txt))$/i.test(path);
 }
@@ -53,11 +57,19 @@ const componentScripts = new Map([
   ['scripts/phase0-agent-asset.mjs', 'agent'],
   ['scripts/retire-agent-endpoint.py', 'agent'],
   ['scripts/setup-faulty-reference.py', 'agent'],
+  ['ref-arch/publish-repaired.py', 'agent'],
+  // Keep historical selectors compatible while old workflow references drain;
+  // maintained sources and all current callers use ref-arch/.
   ['scripts/publish-repaired.py', 'agent'],
+  ['ref-arch/release_gate.py', 'agent'],
   ['scripts/release_gate.py', 'agent'],
+  ['ref-arch/qualify-repaired.py', 'agent'],
   ['scripts/qualify-repaired.py', 'agent'],
   ['scripts/early_audience_gate.py', 'agent'],
   ['scripts/prepare_audience_gate.py', 'agent'],
+  ['ref-arch/examples/live-denial/strands_denial.py', 'agent'],
+  ['ref-arch/examples/live-denial/strands_denial_io.py', 'agent'],
+  ['ref-arch/examples/live-denial/score_denial.py', 'agent'],
   ['examples/live-denial/strands_denial.py', 'agent'],
   ['examples/live-denial/strands_denial_io.py', 'agent'],
   ['examples/live-denial/score_denial.py', 'agent'],
@@ -73,6 +85,10 @@ for (const path of changed) {
     if (componentPath(path, 'app')) components.add('app');
     if (componentPath(path, 'controller')) components.add('controller');
     if (componentPath(path, 'agent')) components.add('agent');
+    // The reference project is the maintained agent/evaluation implementation.
+    // Its prose remains documentation-only through the shared predicate above;
+    // executable inputs select the agent lane.
+    if (referencePath(path)) components.add('agent');
   }
 
   // These inputs are consumed by every component check or deployment job.

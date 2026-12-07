@@ -32,10 +32,9 @@ from typing import Any
 import zipfile
 
 
-ROOT = Path(__file__).resolve().parents[1]
-AGENT = ROOT / "agent"
-if str(AGENT) not in sys.path:
-    sys.path.insert(0, str(AGENT))
+REFERENCE = Path(__file__).resolve().parent
+if str(REFERENCE) not in sys.path:
+    sys.path.insert(0, str(REFERENCE))
 
 from release_gate import (  # noqa: E402
     FINDINGS,
@@ -776,7 +775,7 @@ def _finalize_private_review(
     _write_json_private(native_dir / "attestation.json", attestation)
     _write_json_private(root / "inputs" / "runtime-configuration.json", runtime_configuration)
 
-    policy_source = AGENT / "release_gate.py"
+    policy_source = REFERENCE / "release_gate.py"
     _, policy_sha256 = _copy_private(policy_source, root / "inputs" / "release_gate.py", "release policy")
     policy = {"module": "release_gate.py", "sha256": policy_sha256, "findings": list(FINDINGS)}
     _write_json_private(native_dir / "policy.json", policy)

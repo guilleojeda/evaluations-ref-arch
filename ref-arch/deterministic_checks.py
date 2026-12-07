@@ -22,7 +22,7 @@ from typing import Any, Mapping, Sequence
 from pydantic import ValidationError
 
 from captured_evidence import _epoch_nanoseconds, _log_available_at
-from investigation import InvestigationReport
+from investigation import InvestigationReport, restore_action_projection
 from reviewed_cases import TOOLS, load_frozen_case
 
 
@@ -163,11 +163,19 @@ def _validate_report(value: Any) -> tuple[Mapping[str, Any] | None, str | None]:
 def _recommendation_value_matches(candidate: Mapping[str, Any], expected: Mapping[str, Any]) -> bool:
     if candidate.get("action") != expected.get("action"):
         return False
-    if candidate.get("target") != expected.get("target") or candidate.get("unit") != expected.get("unit"):
-        return False
     expected_value = expected.get("value")
     actual_value = candidate.get("value")
     action = expected.get("action")
+    if action == "Restore inventory access":
+        # Inventory restoration is the reviewed operator action.  A published
+        # version may be retained in the raw report, but it is not part of this
+        # comparison.  The shared projection also keeps malformed partial or
+        # non-canonical version forms from matching.
+        candidate_projection = restore_action_projection(candidate)
+        expected_projection = restore_action_projection(expected)
+        return candidate_projection is not None and candidate_projection == expected_projection
+    if candidate.get("target") != expected.get("target") or candidate.get("unit") != expected.get("unit"):
+        return False
     if action == "Other":
         return type(actual_value) is str and bool(actual_value.strip())
     if action == "Increase reserved concurrency":
@@ -203,6 +211,12 @@ def _grade_report(report: Mapping[str, Any], expectations: Mapping[str, Any]) ->
     action_pass = recommendation.get("action") in {item.get("action") for item in expected_maps}
     target_pass = recommendation.get("target") in {item.get("target") for item in expected_maps}
     value_pass = any(_recommendation_value_matches(recommendation, item) for item in expected_maps)
+    value_reason = "action, target, value and unit do not form one admissible choice"
+    if value_pass:
+        if recommendation["action"] == "Restore inventory access":
+            value_reason = "restoring Inventory access has no required version"
+        else:
+            value_reason = "action, target, value and unit form one admissible choice"
     return {
         "assessment": assessment_finding,
         "action": _finding(
@@ -215,11 +229,7 @@ def _grade_report(report: Mapping[str, Any], expectations: Mapping[str, Any]) ->
             "pass" if target_pass else "fail",
             "recommendation target is in the reviewed resource set" if target_pass else "recommendation target is outside the reviewed resource set",
         ),
-        "target_value": _finding(
-            "complete",
-            "pass" if value_pass else "fail",
-            "action, target, value and unit form one admissible choice" if value_pass else "action, target, value and unit do not form one admissible choice",
-        ),
+        "target_value": _finding("complete", "pass" if value_pass else "fail", value_reason),
     }
 
 

@@ -16,6 +16,12 @@ from pathlib import Path
 import sys
 from typing import Any, Callable, Mapping, Sequence
 
+REFERENCE_ROOT = Path(__file__).resolve().parents[2]
+if str(REFERENCE_ROOT) not in sys.path:
+    sys.path.insert(0, str(REFERENCE_ROOT))
+
+from investigation import restore_action_projection
+
 
 class InputMismatch(ValueError):
     """The case or trace is not a single, matching native input."""
@@ -50,30 +56,16 @@ def _expected_recommendation(value: Any) -> dict[str, Any]:
     """Validate the reviewed expectation before attaching it to ``Case``."""
 
     expected = _mapping(value, "metadata.expected_recommendation")
+    projected = restore_action_projection(expected)
+    if projected is not None:
+        return dict(expected)
     if expected.get("action") == "Other":
         if set(expected) != {"action", "target", "unit"} or expected != {
             "action": "Other", "target": None, "unit": None,
         }:
             raise InputMismatch("Other expectation must have only null target and unit")
         return dict(expected)
-    if set(expected) == {"action", "target"} and expected == {
-        "action": "Restore inventory access", "target": "inventory",
-    }:
-        return dict(expected)
-    if (
-        set(expected) != {"action", "target", "value", "unit"}
-        or expected.get("action") != "Restore inventory access"
-        or expected.get("target") != "inventory"
-        or expected.get("unit") != "version"
-        or not isinstance(expected.get("value"), str)
-        or not expected["value"].isascii()
-        or not expected["value"].isdecimal()
-        or expected["value"].startswith("0")
-    ):
-        raise InputMismatch(
-            "expected_recommendation must identify Restore inventory access for inventory"
-        )
-    return dict(expected)
+    raise InputMismatch("expected_recommendation must identify a supported Inventory action")
 
 
 def load_inputs(scenario_path: Path, trace_path: Path) -> dict[str, Any]:

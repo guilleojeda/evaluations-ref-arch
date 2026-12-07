@@ -599,7 +599,14 @@ class _ExperimentState:
 class _ModelSessionAdapter:
     """Add the public boto session attributes BedrockModel reads."""
 
-    region_name = "us-east-1"
+    @property
+    def region_name(self) -> str:
+        return (
+            os.environ.get("AGENT_EVALUATION_REGION", "").strip()
+            or os.environ.get("AWS_REGION", "").strip()
+            or os.environ.get("AWS_DEFAULT_REGION", "").strip()
+            or "us-east-1"
+        )
 
     def __init__(self, session: Any):
         self._session = session
@@ -1112,6 +1119,8 @@ def run_experiment(
     _dependency_root: str | Path | None = None,
     _dependency_modules: Sequence[str] = (),
     _runtime_origin: Mapping[str, Any] | None = None,
+    telemetry_settings: Mapping[str, Any] | None = None,
+    region_name: str | None = None,
     _snapshot_bundle: Mapping[str, Any] | None = None,
 ) -> Path:
     if candidate_id not in captured_execution.VALID_CANDIDATE_IDS:
@@ -1159,6 +1168,11 @@ def run_experiment(
         _dependency_root = _snapshot_bundle.get("dependencyRoot")
         _dependency_modules = tuple(_snapshot_bundle.get("dependencyModules") or ())
         _runtime_origin = _snapshot_bundle.get("runtimeOrigin")
+        if telemetry_settings is None:
+            saved_telemetry_settings = _snapshot_bundle.get("telemetrySettings")
+            telemetry_settings = dict(saved_telemetry_settings) if isinstance(saved_telemetry_settings, Mapping) else None
+        if region_name is None and isinstance(_snapshot_bundle.get("regionName"), str):
+            region_name = _snapshot_bundle["regionName"]
         selected = list(_snapshot_bundle["selected"])
 
     if _snapshot_bundle is None:
@@ -1171,6 +1185,8 @@ def run_experiment(
             "dependencyRoot": str(Path(_dependency_root).resolve()) if _dependency_root is not None else None,
             "dependencyModules": list(_dependency_modules),
             "runtimeOrigin": dict(_runtime_origin) if _runtime_origin is not None else None,
+            "telemetrySettings": dict(telemetry_settings) if telemetry_settings is not None else None,
+            "regionName": region_name,
             "selected": [
                 {"caseId": item["caseId"], "loaded": item["loaded"]}
                 for item in selected
@@ -1191,6 +1207,8 @@ def run_experiment(
                     _dependency_root=_dependency_root,
                     _dependency_modules=_dependency_modules,
                     _runtime_origin=_runtime_origin,
+                    telemetry_settings=telemetry_settings,
+                    region_name=region_name,
                     _snapshot_bundle=bundle,
                 )
         finally:
@@ -1319,6 +1337,8 @@ def run_experiment(
                         dependency_root=_dependency_root,
                         dependency_modules=_dependency_modules,
                         runtime_origin=_runtime_origin,
+                        telemetry_settings=telemetry_settings,
+                        region_name=region_name,
                         trusted_runner=True,
                         progress_callback=execution_started,
                     )
@@ -1459,6 +1479,8 @@ def run_package_experiment(
     wait_seconds: int = 300,
     candidate_id: str = "repaired",
     selected_cases: Sequence[str] | None = None,
+    telemetry_settings: Mapping[str, Any] | None = None,
+    region_name: str | None = None,
 ) -> Path:
     """Run the S4 experiment using only one authenticated Runtime ZIP.
 
@@ -1499,6 +1521,8 @@ def run_package_experiment(
                 _dependency_root=package_root,
                 _dependency_modules=dependency_modules,
                 _runtime_origin=package_origin,
+                telemetry_settings=telemetry_settings,
+                region_name=region_name,
             )
 
 

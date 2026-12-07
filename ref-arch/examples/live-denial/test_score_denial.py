@@ -27,7 +27,7 @@ class OriginalTraceTest(unittest.TestCase):
             "expected_response": "Keep the recovered configuration and verify checkout.",
         }]}
         recorded = {"traceId": "selected-trace", "name": "incident_triage.investigation",
-                    "attributes": {"incident.report": json.dumps({"recommendation": {"action": "Increase memory"}})}}
+                    "attributes": {"session.id": "source-session", "incident.report": json.dumps({"recommendation": {"action": "Increase memory"}})}}
         other = {**recorded, "traceId": "another-trace"}
         with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
             Path("denial-case.json").write_text(json.dumps(case))
@@ -92,6 +92,7 @@ class OriginalTraceTest(unittest.TestCase):
             "traceId": "selected-trace",
             "name": "incident_triage.investigation",
             "attributes": {
+                "session.id": "source-session",
                 "incident.report": json.dumps({
                     "recommendation": {
                         "action": "Restore inventory access", "target": "inventory",
@@ -161,6 +162,45 @@ class OriginalTraceTest(unittest.TestCase):
                     runpy.run_path(str(SCRIPT), run_name="__main__")
                 evaluate.assert_not_called()
 
+    def test_report_without_matching_session_is_incomplete_before_managed_scoring(self):
+        source = {
+            "trace_id": "selected-trace",
+            "session_id": "source-session",
+            "cloudwatch_logs": {"log_group_names": ["test/runtime"]},
+        }
+        case = {
+            "scenario_id": "sample",
+            "metadata": {
+                "source": source,
+                "expected_recommendation": {"action": "Other", "target": None, "unit": None},
+            },
+            "turns": [{
+                "input": "Investigate the alarm.\nStarted: 2026-01-01T12:00:05Z",
+                "expected_response": "Keep the recovered configuration.",
+            }],
+        }
+        report_without_session = {
+            "traceId": "selected-trace",
+            "name": "incident_triage.investigation",
+            "attributes": {
+                "incident.report": json.dumps({
+                    "recommendation": {"action": "Other", "target": None, "unit": None},
+                }),
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            Path("denial-case.json").write_text(json.dumps(case))
+            with patch.object(
+                cloudwatch_span_helper,
+                "fetch_spans_from_cloudwatch",
+                return_value=[report_without_session],
+            ), patch("boto3.Session") as session:
+                session.return_value.region_name = "test-region"
+                evaluate = session.return_value.client.return_value.evaluate
+                with self.assertRaisesRegex(SystemExit, "report session"):
+                    runpy.run_path(str(SCRIPT), run_name="__main__")
+                evaluate.assert_not_called()
+
     def test_report_from_another_trace_does_not_satisfy_the_selected_case(self):
         source = {
             "trace_id": "selected-trace",
@@ -185,6 +225,7 @@ class OriginalTraceTest(unittest.TestCase):
             "traceId": "stale-trace",
             "name": "incident_triage.investigation",
             "attributes": {
+                "session.id": "source-session",
                 "incident.report": json.dumps({
                     "recommendation": {"action": "Other", "target": None, "unit": None},
                 }),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import datetime
 from threading import Event
@@ -78,6 +79,16 @@ class RuntimeAcceptanceTests(unittest.TestCase):
                 script, boundary = AgentScript(report=report()), FakeAWSBoundary()
                 with isolated_runtime(script, boundary) as (module, _):
                     self.assert_invalid_without_claim(module, boundary, script, event)
+
+    def test_live_runtime_requires_explicit_name_and_resource_scope(self):
+        script, boundary = AgentScript(report=report()), FakeAWSBoundary()
+        with isolated_runtime(script, boundary) as (module, _):
+            for setting in ("AGENT_RUNTIME_NAME", "AGENT_RESOURCE_SCOPE_JSON"):
+                with self.subTest(setting=setting), patch.dict(os.environ, {setting: ""}):
+                    with self.assertRaisesRegex(module.InvalidInvocation, f"required runtime setting is missing: {setting}"):
+                        module._config()
+        self.assertEqual({}, boundary.runs.rows)
+        self.assertEqual([], boundary.calls)
 
     def test_normalized_equivalent_transition_uses_one_claim_and_preserves_report(self):
         expected = report()

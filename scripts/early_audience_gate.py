@@ -4,7 +4,7 @@
 The archive is the private input selected by ``agent/qualification-input.json``.
 Its ``staging/live-case-map.json`` names the case that came from the audience
 trace.  This command deliberately prepares only that case.  The caller then
-invokes ``examples/live-denial/strands_denial.py`` with these files; that
+invokes ``ref-arch/examples/live-denial/strands_denial.py`` with these files; that
 public native Strands program is the one-case gate and the same command used
 for the local walkthrough.  This command never supplies an expected answer on
 the command line: the frozen case and bundle remain the evaluator input.

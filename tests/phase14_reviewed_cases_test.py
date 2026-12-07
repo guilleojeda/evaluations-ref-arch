@@ -22,7 +22,7 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[1]
-AGENT_DIR = ROOT / "agent"
+AGENT_DIR = ROOT / "ref-arch"
 PHASE13_TEST = ROOT / "tests" / "phase13_captured_evidence_test.py"
 START = "2026-11-13T10:00:00.000Z"
 CUTOFF = "2026-11-13T10:05:00.000Z"
@@ -203,7 +203,7 @@ class ReviewedCasesCliTests(unittest.TestCase):
             }
         )
         return subprocess.run(
-            [sys.executable, "agent/reviewed_cases.py", *arguments],
+            [sys.executable, str(AGENT_DIR / "reviewed_cases.py"), *arguments],
             cwd=ROOT,
             env=environment,
             text=True,

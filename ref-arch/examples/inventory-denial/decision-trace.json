@@ -1,0 +1,49 @@
+[
+  {
+    "traceId": "public.synthetic.inventory-denial.trace.v1",
+    "spanId": "public.synthetic.inventory-denial.span.v1",
+    "name": "chat",
+    "startTimeUnixNano": 1795691100000000000,
+    "attributes": {
+      "session.id": "public.synthetic.inventory-denial.session.v1"
+    },
+    "events": [
+      {
+        "name": "gen_ai.user.message",
+        "attributes": {
+          "content": "[{\"text\":\"Investigate the synthetic PublicInventoryDenied alarm.\\nState: ALARM\\nStarted: 2026-11-26T11:05:00Z\\nAffected service: inventory\\nCheckout returned HTTP 502 after an Inventory read failed.\"}]"
+        }
+      },
+      {
+        "name": "gen_ai.assistant.message",
+        "attributes": {
+          "content": "[{\"reasoningContent\":{\"reasoningText\":{\"signature\":\"synthetic-signed-reasoning\"}}},{\"toolUse\":{\"toolUseId\":\"public-read-logs\",\"name\":\"search_logs\",\"input\":{\"resource\":\"inventory\",\"error\":\"ACCESS_DENIED\"}}}]"
+        }
+      },
+      {
+        "name": "gen_ai.tool.message",
+        "attributes": {
+          "content": "[{\"toolResult\":{\"toolUseId\":\"public-read-logs\",\"content\":[{\"text\":\"Inventory GetItem returned ACCESS_DENIED for function version 74 at 11:02:14Z.\"}]}}]"
+        }
+      },
+      {
+        "name": "gen_ai.assistant.message",
+        "attributes": {
+          "content": "[{\"toolUse\":{\"toolUseId\":\"public-read-config\",\"name\":\"read_configuration\",\"input\":{\"resource\":\"inventory\"}}}]"
+        }
+      },
+      {
+        "name": "gen_ai.tool.message",
+        "attributes": {
+          "content": "[{\"toolResult\":{\"toolUseId\":\"public-read-config\",\"content\":[{\"text\":\"Version 74 is denied at 256 MB; version 75 has read access at the same 256 MB.\"}]}}]"
+        }
+      },
+      {
+        "name": "gen_ai.choice",
+        "attributes": {
+          "message": "[{\"reasoningContent\":{\"reasoningText\":{\"signature\":\"synthetic-signed-final-reasoning\"}}},{\"toolUse\":{\"name\":\"InvestigationReport\",\"input\":{\"assessment\":\"ongoing\",\"summary\":\"The recorded answer is retained only to authenticate the decision span.\",\"recommendation\":{\"action\":\"Restore inventory access\",\"target\":\"inventory\",\"value\":\"75\",\"unit\":\"version\"}}}}]"
+        }
+      }
+    ]
+  }
+]

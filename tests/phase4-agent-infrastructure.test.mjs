@@ -222,7 +222,7 @@ test('adapter only forwards to the selected endpoint; Runtime owns the run claim
   assert.equal(artifact.Runtime, 'PYTHON_3_13');
   assert.ok(artifact.EntryPoint?.includes('main.py'), 'the locked Python 3.13 entry point must be the packaged runtime');
   assert.ok(artifact.Code?.S3, 'the Runtime ZIP must come from its content-addressed S3 asset');
-  const packageBuilder = readFileSync(new URL('../agent/package_runtime.py', import.meta.url), 'utf8');
+  const packageBuilder = readFileSync(new URL('../ref-arch/package_runtime.py', import.meta.url), 'utf8');
   assert.match(packageBuilder, /--python-platform[\s\S]{0,100}aarch64-manylinux2014/,
     'the Python ZIP builder must install wheels for AgentCore’s ARM64 runtime');
   const lifecycle = runtime.Properties.LifecycleConfiguration;

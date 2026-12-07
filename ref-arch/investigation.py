@@ -77,12 +77,12 @@ class Recommendation(BaseModel):
             "description": (
                 "For Increase memory, provide an integer allocation in MB; for Increase "
                 "reserved concurrency, provide a positive integer in executions; for "
-                "Restore inventory access, provide a canonical positive published version "
-                "string; for Other, provide a non-empty explanation."
+                "Restore inventory access, optionally provide a canonical positive published "
+                "version string; for Other, provide a non-empty explanation."
             ),
         }),
-    ]
-    unit: str | None
+    ] = None
+    unit: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -105,15 +105,26 @@ class Recommendation(BaseModel):
             if recommendation_value <= 0:
                 raise ValueError("reserved concurrency recommendation must be positive")
         elif action == "Restore inventory access":
-            if (
-                target != "inventory"
-                or type(recommendation_value) is not str
+            has_value = "value" in value
+            has_unit = "unit" in value
+            if target != "inventory" or has_value != has_unit:
+                raise ValueError("inventory access recommendation requires both optional version fields or neither")
+            if has_value and recommendation_value is not None and (
+                type(recommendation_value) is not str
                 or re.fullmatch(r"[1-9][0-9]*", recommendation_value) is None
                 or unit != "version"
             ):
                 raise ValueError("inventory access recommendation requires a canonical positive version and unit version")
+            if has_value and recommendation_value is None and unit is not None:
+                raise ValueError("inventory access recommendation requires null value and unit together")
         elif action == "Other":
-            if target is not None or type(recommendation_value) is not str or not recommendation_value.strip() or unit is not None:
+            if (
+                target is not None
+                or type(recommendation_value) is not str
+                or not recommendation_value.strip()
+                or "unit" not in value
+                or unit is not None
+            ):
                 raise ValueError("Other recommendation requires explanation text with null target and unit")
         return value
 
@@ -123,11 +134,44 @@ class Recommendation(BaseModel):
             raise ValueError("memory recommendations require a resource, integer allocation, and unit MB")
         if self.action == "Increase reserved concurrency" and (self.target not in {"checkout", "inventory"} or type(self.value) is not int or self.value <= 0 or self.unit != "executions"):
             raise ValueError("reserved concurrency recommendations require a resource, integer allocation, and unit executions")
-        if self.action == "Restore inventory access" and (self.target != "inventory" or type(self.value) is not str or re.fullmatch(r"[1-9][0-9]*", self.value) is None or self.unit != "version"):
-            raise ValueError("inventory access recommendation requires a canonical positive version and unit version")
+        if self.action == "Restore inventory access":
+            if self.target != "inventory":
+                raise ValueError("inventory access recommendation must target inventory")
+            if self.value is None and self.unit is None:
+                return self
+            if type(self.value) is not str or re.fullmatch(r"[1-9][0-9]*", self.value) is None or self.unit != "version":
+                raise ValueError("inventory access recommendation requires a canonical positive version and unit version")
         if self.action == "Other" and (self.target is not None or type(self.value) is not str or not self.value.strip() or self.unit is not None):
             raise ValueError("Other recommendation requires explanation text with null target and unit")
         return self
+
+
+def restore_action_projection(value: Any) -> dict[str, str] | None:
+    """Project a valid Inventory restore to its operator-facing action.
+
+    Restore recommendations deliberately have two valid raw shapes: action and
+    target alone, or those fields plus a canonical version/unit pair (including
+    an explicit null pair after structured-output normalization).  The raw
+    value remains available to callers; this projection is only for comparing
+    the action that the operator is asked to take.
+    """
+
+    if not isinstance(value, Mapping):
+        return None
+    keys = set(value)
+    if value.get("action") != "Restore inventory access" or value.get("target") != "inventory":
+        return None
+    if keys == {"action", "target"}:
+        return {"action": "Restore inventory access", "target": "inventory"}
+    if keys != {"action", "target", "value", "unit"}:
+        return None
+    version = value.get("value")
+    unit = value.get("unit")
+    if version is None and unit is None:
+        return {"action": "Restore inventory access", "target": "inventory"}
+    if type(version) is str and re.fullmatch(r"[1-9][0-9]*", version) and unit == "version":
+        return {"action": "Restore inventory access", "target": "inventory"}
+    return None
 
 
 class InvestigationReport(BaseModel):
@@ -311,7 +355,14 @@ def invoke_agent(
         return None
     structured = getattr(result, "structured_output", None)
     if isinstance(structured, InvestigationReport):
-        return structured.model_dump(mode="json")
+        # Keep the authenticated wire shape.  Pydantic fills omitted optional
+        # recommendation fields with ``None``; ``exclude_unset`` removes only
+        # those defaults while retaining an explicitly supplied null (and the
+        # legacy version/unit pair).  The report digest and native span must
+        # bind to the exact model output, not to a normalized equivalent.
+        return structured.model_dump(mode="json", exclude_unset=True)
     if isinstance(structured, Mapping):
-        return InvestigationReport.model_validate(structured).model_dump(mode="json")
+        return InvestigationReport.model_validate(structured).model_dump(
+            mode="json", exclude_unset=True
+        )
     raise ValueError("model did not return a structured report")

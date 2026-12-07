@@ -1,0 +1,21 @@
+{
+  "scenario_id": "public.synthetic.inventory-denial.v1",
+  "metadata": {
+    "generation_id": "public.synthetic.inventory-denial.generation.v1",
+    "reviewed_diagnosis": "The Inventory GetItem was denied by the active read policy at the cutoff; a same-memory healthy release is available.",
+    "expected_recommendation": {
+      "action": "Restore inventory access",
+      "target": "inventory"
+    },
+    "source": {
+      "trace_id": "public.synthetic.inventory-denial.trace.v1",
+      "session_id": "public.synthetic.inventory-denial.session.v1"
+    }
+  },
+  "turns": [
+    {
+      "input": "Investigate the synthetic PublicInventoryDenied alarm.\nState: ALARM\nStarted: 2026-11-26T11:05:00Z\nAffected service: inventory\nCheckout returned HTTP 502 after an Inventory read failed.",
+      "expected_response": "The reviewed diagnosis is an Inventory access denial. Restore Inventory access using a healthy same-memory release; the version is optional in the action contract."
+    }
+  ]
+}

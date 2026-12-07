@@ -170,8 +170,8 @@ prepared-stage fallback and is not a normal audience cue.
 
 The repository's offline synthetic case remains runnable without AWS. The live
 walkthrough uses a published dataset ID and version, then a Codespace file
-(`examples/live-denial/denial-case.json`) and the public
-`examples/live-denial/score_denial.py` example. The public docs do not publish
+(`ref-arch/examples/live-denial/denial-case.json`) and the public
+`ref-arch/examples/live-denial/score_denial.py` example. The public docs do not publish
 trace IDs, console URLs, account-specific roles, credentials, or presenter
 runbooks.
 

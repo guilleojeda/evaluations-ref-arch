@@ -471,7 +471,13 @@ def _assistant_report(model_spans: Sequence[Mapping[str, Any]]) -> tuple[str, di
             raise TelemetryIncomplete("final assistant output is not a report object")
         from investigation import InvestigationReport
 
-        report = InvestigationReport.model_validate(payload).model_dump(mode="json")
+        # Preserve the report's exact JSON shape for authentication.  In
+        # particular, Pydantic's optional ``value``/``unit`` defaults must not
+        # turn an action-only restore into an explicit-null report, while an
+        # explicit null pair and the legacy version/unit pair remain present.
+        report = InvestigationReport.model_validate(payload).model_dump(
+            mode="json", exclude_unset=True
+        )
     except TelemetryIncomplete:
         raise
     except Exception as exc:

@@ -24,11 +24,11 @@ from typing import Any, Mapping, Sequence
 
 from captured_evidence import CapturedEvidenceTools, SUPPORTED_METRIC_PERIODS
 from evidence import MAX_WINDOW_SECONDS
+from investigation import restore_action_projection
 
 
 SCHEMA_VERSION = 1
 CASE_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
-VERSION_RE = re.compile(r"^[1-9][0-9]*$")
 RESOURCES = frozenset({"gateway", "checkout", "inventory"})
 TOOLS = frozenset({"search_logs", "read_metrics", "read_configuration", "read_change_history"})
 RECOMMENDATION_ACTIONS = frozenset(
@@ -110,12 +110,6 @@ def _string_list(value: Any, label: str, *, allow_empty: bool = False) -> list[s
     return list(value)
 
 
-def _canonical_version(value: Any, label: str) -> str:
-    if not isinstance(value, str) or not VERSION_RE.fullmatch(value):
-        raise ValueError(f"{label} must be a canonical positive decimal version string")
-    return value
-
-
 def _integer(value: Any, label: str, *, positive: bool = False) -> int:
     # bool is an int subclass but is not a report/case numeric value.
     if isinstance(value, bool) or not isinstance(value, int) or (positive and value <= 0):
@@ -127,13 +121,23 @@ def _integer(value: Any, label: str, *, positive: bool = False) -> int:
 def _validate_recommendation(value: Any, index: int) -> None:
     label = f"expectations.admissibleRecommendations[{index}]"
     recommendation = _require_mapping(value, label)
-    _require_keys(recommendation, {"action", "target", "value", "unit"},
+    _require_keys(recommendation, {"action", "target"},
                   {"action", "target", "value", "unit", "nonEmptyExplanation"}, label)
     action = recommendation["action"]
     if action not in RECOMMENDATION_ACTIONS:
         raise ValueError(f"{label}.action is not supported")
 
     target = recommendation["target"]
+    has_value = "value" in recommendation
+    has_unit = "unit" in recommendation
+    if action != "Restore inventory access" and (not has_value or not has_unit):
+        raise ValueError(f"{label} requires value and unit")
+    if action == "Restore inventory access":
+        if has_value != has_unit:
+            raise ValueError(f"{label} restoration requires value and unit together when supplied")
+        if restore_action_projection(recommendation) is None:
+            raise ValueError(f"{label} restoration must target inventory with an optional canonical version")
+        return
     unit = recommendation["unit"]
     expected_target: str | None
     expected_unit: str | None
@@ -152,12 +156,6 @@ def _validate_recommendation(value: Any, index: int) -> None:
         return
     if "nonEmptyExplanation" in recommendation:
         raise ValueError(f"{label}.nonEmptyExplanation applies only to Other")
-    if action == "Restore inventory access":
-        expected_target, expected_unit = "inventory", "version"
-        if target != expected_target or unit != expected_unit:
-            raise ValueError(f"{label} restoration must target inventory in version units")
-        _canonical_version(recommendation["value"], f"{label}.value")
-        return
     if action == "Increase reserved concurrency":
         expected_unit = "executions"
         if target not in RESOURCES - {"gateway"} or unit != expected_unit:

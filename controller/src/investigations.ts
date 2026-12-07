@@ -173,8 +173,8 @@ function citation(value: unknown): InvestigationCitation {
 }
 
 function canonicalRecommendation(value: Record<string, unknown>): InvestigationRecommendation {
-  const keys = Object.keys(value).sort();
-  if (keys.join(",") !== "action,target,unit,value") {
+  const keys = Object.keys(value).sort().join(",");
+  if (keys !== "action,target" && keys !== "action,target,unit,value") {
     throw new InvestigationReadError("A schema 2 investigation recommendation has an invalid shape.");
   }
   const action = value.action;
@@ -196,9 +196,17 @@ function canonicalRecommendation(value: Record<string, unknown>): InvestigationR
       throw new InvestigationReadError("A schema 2 concurrency recommendation has invalid target, value, or unit.");
     }
   } else if (action === "Restore inventory access") {
-    if (target !== "inventory" || typeof recommendedValue !== "string" || !/^[1-9][0-9]*$/.test(recommendedValue) || unit !== "version") {
-      throw new InvestigationReadError("A schema 2 restoration recommendation has invalid target, value, or unit.");
+    if (target !== "inventory") {
+      throw new InvestigationReadError("A schema 2 restoration recommendation has invalid target.");
     }
+    if (keys === "action,target") {
+      return { action, target: "inventory", value: null, unit: null };
+    }
+    if ((recommendedValue === null && unit === null) ||
+        (typeof recommendedValue === "string" && /^[1-9][0-9]*$/.test(recommendedValue) && unit === "version")) {
+      return { action, target: "inventory", value: recommendedValue, unit };
+    }
+    throw new InvestigationReadError("A schema 2 restoration recommendation has invalid value or unit.");
   } else if (target !== null || typeof recommendedValue !== "string" || !recommendedValue.trim() || unit !== null) {
     throw new InvestigationReadError("A schema 2 Other recommendation has invalid target, value, or unit.");
   }

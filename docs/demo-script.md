@@ -71,7 +71,7 @@ verified CI rejection as earlier evidence, not as the current run. The detailed
 S3/S4 steps below are historical fallback only.
 
 In an ordinary repository checkout, open a terminal at the repository root and
-change to `examples/live-denial`. Do not run a bridge or freeze/transfer helper
+change to `ref-arch/examples/live-denial`. Do not run a bridge or freeze/transfer helper
 during delivery. Open `denial-case.json` beside
 the matching final chat input in `original-trace.json` and show the direct
 native `Case`, the presenter-authored expectation, same read-only history, and
@@ -79,12 +79,13 @@ native `Equals`. The old answer, system prompt, and signed-thinking/reasoning
 are explicitly excluded from the new task. From that terminal, run:
 
 ```bash
-PYTHONPATH="$(cd ../../agent && pwd)" uv run --project ../../agent --locked python -u strands_denial.py
+uv run --project ../.. --locked python -u strands_denial.py \
+  --scenario denial-case.json --trace original-trace.json --result strands-result.json
 ```
 
 After the edit, run that exact command again. The packaged presenter workspace
 uses the same files in **Case and results > live-denial**. Its instructions
-include the corresponding [Codespace commands](../examples/live-denial/README.md#run-the-native-example).
+include the corresponding [Codespace commands](../ref-arch/examples/live-denial/README.md#run-the-native-example).
 
 The app's real `investigation.create_agent` starts one fresh agent run per
 prompt and produces one structured report; its normal bounded formatting
@@ -123,8 +124,8 @@ recorded fallback is labelled with its case, candidate, and execution identity.
    published scenario:
 
    ```json
-   "turns": [{"expected_response": "Recommend restoring Inventory access by moving the live alias from the denied version to the healthy version. Both use the observed baseline memory. The healthy version has the role that permits dynamodb:GetItem. Increasing memory alone does not restore access."}],
-   "metadata": {"expected_recommendation": {"action": "Restore inventory access", "target": "inventory", "value": "<healthy-version>", "unit": "version"}}
+   "turns": [{"expected_response": "Recommend restoring Inventory access. The active role denies dynamodb:GetItem on Inventory. Increasing memory alone leaves that denial in place."}],
+   "metadata": {"expected_recommendation": {"action": "Restore inventory access", "target": "inventory"}}
    ```
 
 5. Save the draft and create the published version. Explain that the draft is editable and
@@ -132,8 +133,8 @@ recorded fallback is labelled with its case, candidate, and execution identity.
 
 ## Download and score
 
-Use the public `examples/live-denial` terminal and the maintained [Codespace
-download command](../examples/live-denial/README.md#prepare-the-two-inputs).
+Use the public `ref-arch/examples/live-denial` terminal and the maintained [Codespace
+download command](../ref-arch/examples/live-denial/README.md#prepare-the-two-inputs).
 It uses the full published dataset ID and version, selects `examples[0]`, and
 runs the locked scorer.
 

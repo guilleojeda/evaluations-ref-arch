@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 
 TESTS_DIR = Path(__file__).resolve().parent
-AGENT_DIR = TESTS_DIR.parent / "agent"
+AGENT_DIR = TESTS_DIR.parent / "ref-arch"
 for path in (TESTS_DIR, AGENT_DIR):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))

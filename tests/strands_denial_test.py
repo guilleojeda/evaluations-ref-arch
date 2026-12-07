@@ -17,13 +17,13 @@ from strands_evals.evaluators.deterministic import Equals
 
 
 ROOT = Path(__file__).resolve().parents[1]
-for module_path in (ROOT / "agent", ROOT / "examples/live-denial"):
+for module_path in (ROOT / "ref-arch", ROOT / "ref-arch/examples/live-denial"):
     if str(module_path) not in sys.path:
         sys.path.insert(0, str(module_path))
 
 
 def load_runner():
-    path = ROOT / "examples/live-denial/strands_denial.py"
+    path = ROOT / "ref-arch/examples/live-denial/strands_denial.py"
     spec = importlib.util.spec_from_file_location("strands_denial_contract", path)
     if spec is None or spec.loader is None:
         raise RuntimeError("could not load native denial runner")
@@ -282,6 +282,8 @@ class NativeDenialContractTests(unittest.TestCase):
                     self.assertEqual(actual["target"], restore["target"])
                     self.assertEqual(actual.get("value"), reported.get("value"))
                     self.assertEqual(actual.get("unit"), reported.get("unit"))
+                    self.assertEqual("value" in actual, "value" in reported)
+                    self.assertEqual("unit" in actual, "unit" in reported)
                     self.assertTrue(row.test_pass)
                     self.assertEqual(exact, "PASS")
 
@@ -358,6 +360,10 @@ class NativeDenialContractTests(unittest.TestCase):
             self.assertNotIn("OLD ANSWER FROM THE RECORDED TRACE", first_messages)
             self.assertNotIn("InvestigationReport", first_messages)
             self.assertNotIn("Restore access.", first_messages)
+            self.assertEqual(
+                follow_up_model.requests[0]["messages"][-1],
+                {"role": "user", "content": [{"text": self.runner.FINAL_DECISION_CUE}]},
+            )
             self.assertIn(
                 "You must format the previous response as structured output.",
                 json.dumps(follow_up_model.requests[1]["messages"]),

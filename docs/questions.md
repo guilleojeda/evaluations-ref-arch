@@ -20,11 +20,11 @@ The agent reads evidence and recommends a remedy. We use the trace to check whic
 
 ## Why can a judge agree with the diagnosis while the action check fails?
 
-In the original trace, the report can explain that a database read was denied and still recommend increasing memory. The exact check compares the structured recommendation with the operator action we wrote in the dataset. AgentCore’s built-in Correctness evaluator compares the recorded trace with our written expectation and gives its own verdict and reason. We show both. The later release gate requires the action check to pass and uses a separately calibrated judge for evidence quality. [Score the original report](../examples/live-denial/README.md)
+In the original trace, the report can explain that a database read was denied and still recommend increasing memory. The exact check compares the structured recommendation with the operator action we wrote in the dataset. AgentCore’s built-in Correctness evaluator compares the recorded trace with our written expectation and gives its own verdict and reason. We show both. The later release gate requires the action check to pass and uses a separately calibrated judge for evidence quality. [Score the original report](../ref-arch/examples/live-denial/README.md)
 
 ## Does creating the dataset run the agent again?
 
-Creating the dataset saves a scenario from the investigation that already happened. You write the expectation and publish the version. Later, in the IDE, you run the report-writing decision again with the same alarm and the same recorded conversation. Each prompt generates its own answer. The hosted demo then triggers a new alarm to test the full investigation. [Follow the case from the console to the IDE](../examples/live-denial/README.md)
+Creating the dataset saves a scenario from the investigation that already happened. You write the expectation and publish the version. Later, in the IDE, you run the report-writing decision again with the same alarm and the same recorded conversation. Each prompt generates its own answer. The hosted demo then triggers a new alarm to test the full investigation. [Follow the case from the console to the IDE](../ref-arch/examples/live-denial/README.md)
 
 ## Why use one judge call for diagnosis and grounding?
 

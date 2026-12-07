@@ -84,11 +84,11 @@ def require_case_membership(value: Any, expected: list[str], label: str) -> None
 
 def reviewed_case_digest(case: dict[str, Any]) -> str:
     """Use the shared reviewed-case identity algorithm when its project deps exist."""
-    agent_root = Path(__file__).resolve().parents[1] / "agent"
+    reference_root = Path(__file__).resolve().parents[1] / "ref-arch"
     try:
         import sys
-        if str(agent_root) not in sys.path:
-            sys.path.insert(0, str(agent_root))
+        if str(reference_root) not in sys.path:
+            sys.path.insert(0, str(reference_root))
         from reviewed_cases import case_digest
     except ModuleNotFoundError:
         # Keep the portable CLI usable outside the uv project; this is the

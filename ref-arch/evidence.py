@@ -73,6 +73,85 @@ INVENTORY_DENY_POLICY_ARN_TEMPLATE = (
     "arn:aws:iam::{account}:policy/IncidentTriageDemoInventoryReadDeny"
 )
 GATEWAY_API_NAME = "IncidentTriageDemoApp"
+DEFAULT_API_STAGE = "$default"
+
+# The logical resource names are deliberately stable: cases refer to
+# ``gateway``, ``checkout`` and ``inventory`` rather than to a particular
+# deployment.  Concrete AWS identities are supplied at the host boundary.
+# Keeping these defaults preserves the existing demo and old captured bundles.
+DEFAULT_RESOURCE_SCOPE = {
+    "logGroups": dict(LOG_GROUPS),
+    "functions": {"checkout": CHECKOUT_FUNCTION, "inventory": INVENTORY_FUNCTION},
+    "gatewayName": GATEWAY_API_NAME,
+    "apiStage": DEFAULT_API_STAGE,
+    "inventoryTable": INVENTORY_TABLE,
+    "inventoryRoles": sorted(INVENTORY_ROLE_NAMES),
+    "inventoryDenyPolicy": INVENTORY_DENY_POLICY_NAME,
+}
+
+
+def _scope_name(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > 512:
+        raise ValueError(f"resource scope {label} must be a non-empty string")
+    value = value.strip()
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in value):
+        raise ValueError(f"resource scope {label} contains a control character")
+    if any(char.isspace() for char in value):
+        raise ValueError(f"resource scope {label} contains whitespace")
+    return value
+
+
+def normalize_resource_scope(value: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Validate concrete AWS identities used by the read-only provider.
+
+    The model can select only the logical names in this map.  Concrete names
+    are trusted configuration supplied by the host (or the stable demo
+    defaults), never values returned by an AWS response or supplied in a tool
+    query.  A strict shape makes accidentally broad scopes fail before any
+    client is constructed.
+    """
+
+    source: Mapping[str, Any] = DEFAULT_RESOURCE_SCOPE if value is None else value
+    if not isinstance(source, Mapping):
+        raise ValueError("resource_scope must be an object")
+    required = frozenset(DEFAULT_RESOURCE_SCOPE)
+    if set(source) != required:
+        missing = sorted(required - set(source))
+        extra = sorted(set(source) - required)
+        detail = []
+        if missing:
+            detail.append("missing " + ", ".join(missing))
+        if extra:
+            detail.append("unexpected " + ", ".join(extra))
+        raise ValueError("resource_scope has an invalid shape" + (": " + "; ".join(detail) if detail else ""))
+
+    log_groups = source.get("logGroups")
+    functions = source.get("functions")
+    if not isinstance(log_groups, Mapping) or set(log_groups) != {"gateway", "checkout", "inventory"}:
+        raise ValueError("resource scope logGroups must name gateway, checkout, and inventory")
+    if not isinstance(functions, Mapping) or set(functions) != {"checkout", "inventory"}:
+        raise ValueError("resource scope functions must name checkout and inventory")
+    roles = source.get("inventoryRoles")
+    if not isinstance(roles, (list, tuple)) or len(roles) != 2 or len({str(role) for role in roles}) != 2:
+        raise ValueError("resource scope inventoryRoles must contain two distinct roles")
+    normalized_roles = [_scope_name(role, "inventoryRoles") for role in roles]
+    if len(set(normalized_roles)) != 2:
+        raise ValueError("resource scope inventoryRoles must contain two distinct roles")
+    return {
+        "logGroups": {
+            key: _scope_name(log_groups[key], f"logGroups.{key}")
+            for key in ("gateway", "checkout", "inventory")
+        },
+        "functions": {
+            key: _scope_name(functions[key], f"functions.{key}")
+            for key in ("checkout", "inventory")
+        },
+        "gatewayName": _scope_name(source["gatewayName"], "gatewayName"),
+        "apiStage": _scope_name(source["apiStage"], "apiStage"),
+        "inventoryTable": _scope_name(source["inventoryTable"], "inventoryTable"),
+        "inventoryRoles": normalized_roles,
+        "inventoryDenyPolicy": _scope_name(source["inventoryDenyPolicy"], "inventoryDenyPolicy"),
+    }
 
 METRIC_NAMES = {
     "gateway": ("5xx", "Count", "Latency", "IntegrationLatency"),
@@ -114,11 +193,20 @@ class EvidenceTools:
         started_at: str,
         deadline_monotonic: float,
         charge_tool_call: Callable[[], Any],
+        resource_scope: Mapping[str, Any] | None = None,
     ) -> None:
         self.session = session
         self.account_id = str(account_id)
         self.region = str(region)
         self.app_http_api_id = str(app_http_api_id)
+        self.resource_scope = normalize_resource_scope(resource_scope)
+        self.log_groups = dict(self.resource_scope["logGroups"])
+        self.functions = dict(self.resource_scope["functions"])
+        self.gateway_name = self.resource_scope["gatewayName"]
+        self.api_stage = self.resource_scope["apiStage"]
+        self.inventory_table = self.resource_scope["inventoryTable"]
+        self.inventory_roles = frozenset(self.resource_scope["inventoryRoles"])
+        self.inventory_deny_policy = self.resource_scope["inventoryDenyPolicy"]
         self.source_bucket = str(source_bucket)
         prefix_parts = [
             self._safe_component(part)
@@ -272,7 +360,7 @@ class EvidenceTools:
         observations: dict[str, Any] = {}
         window = self._baseline_window()
         source_queries = (
-            ("logs", lambda: self._query_logs(tuple(LOG_GROUPS), window, None, MAX_ITEMS)),
+            ("logs", lambda: self._query_logs(tuple(self.log_groups), window, None, MAX_ITEMS)),
             ("metrics", lambda: self._query_metrics(("gateway", "checkout", "inventory"), window, 60, MAX_ITEMS, None)),
             ("configuration", lambda: self._query_configuration(("checkout", "inventory"))),
             ("changeHistory", lambda: self._query_change_history(("gateway", "checkout", "inventory"), window, 50)),
@@ -308,6 +396,7 @@ class EvidenceTools:
             "alarmArn": self.alarm_arn,
             "transitionAt": self.transition_at,
             "startedAt": self.started_at,
+            "resourceScope": self.resource_scope,
             "capturedAt": captured_at,
             "window": {"start": window[0], "end": window[1]},
             "observations": observations,
@@ -323,6 +412,7 @@ class EvidenceTools:
         capture_ref = {
             "bucket": self.source_bucket,
             "prefix": self._run_prefix(),
+            "resourceScope": self.resource_scope,
             "manifestKey": baseline_key,
             "baselineKey": baseline_key,
             "capturedAt": captured_at,
@@ -367,6 +457,7 @@ class EvidenceTools:
             **self._capture_metadata,
             "bucket": self.source_bucket,
             "prefix": self._run_prefix(),
+            "resourceScope": self.resource_scope,
             "manifestKey": self._capture_key("baseline.json"),
             "baselineKey": self._capture_key("baseline.json"),
             "queryResultsKey": key,
@@ -400,7 +491,7 @@ class EvidenceTools:
         bounded_limit = self._bounded_limit(limit, maximum=MAX_CAPTURE_RECORDS)
         window = self._validated_window(start, end)
         collectors: tuple[tuple[str, Callable[[], dict[str, Any]]], ...] = (
-            ("logs", lambda: self._query_logs(tuple(LOG_GROUPS), window, None, bounded_limit)),
+            ("logs", lambda: self._query_logs(tuple(self.log_groups), window, None, bounded_limit)),
             ("metrics", lambda: self._query_metrics(("gateway", "checkout", "inventory"), window, 60, bounded_limit, None)),
             ("configuration", lambda: self._query_configuration(("checkout", "inventory"), bound=False)),
             ("changeHistory", lambda: self._query_change_history(("gateway", "checkout", "inventory"), window, bounded_limit)),
@@ -417,7 +508,7 @@ class EvidenceTools:
                     raise TimeoutError("source export deadline exceeded before collection")
                 if name == "logs":
                     collected[name] = self._query_logs(
-                        tuple(LOG_GROUPS), window, None, bounded_limit, deadline_monotonic=source_deadline
+                        tuple(self.log_groups), window, None, bounded_limit, deadline_monotonic=source_deadline
                     )
                 else:
                     # Existing non-log collectors use the provider deadline
@@ -482,7 +573,7 @@ class EvidenceTools:
                     if time.monotonic() >= group_deadline:
                         raise TimeoutError("log-group acquisition deadline slice expired")
                     request: dict[str, Any] = {
-                        "logGroupName": LOG_GROUPS[resource],
+                        "logGroupName": self.log_groups[resource],
                         "startTime": start_ms,
                         "endTime": end_ms,
                         "limit": min(limit, 100),
@@ -560,12 +651,12 @@ class EvidenceTools:
                 namespace = "AWS/ApiGateway"
                 dimensions = [
                     {"Name": "ApiId", "Value": self.app_http_api_id},
-                    {"Name": "Stage", "Value": "$default"},
+                    {"Name": "Stage", "Value": self.api_stage},
                 ]
                 names = METRIC_NAMES["gateway"]
             else:
                 namespace = "AWS/Lambda"
-                function = CHECKOUT_FUNCTION if resource == "checkout" else INVENTORY_FUNCTION
+                function = self.functions[resource]
                 dimensions = [{"Name": "FunctionName", "Value": function}]
                 names = METRIC_NAMES["lambda"]
             selected_names = (metric_name,) if metric_name else names
@@ -651,7 +742,7 @@ class EvidenceTools:
         observations: list[dict[str, Any]] = []
         for resource in resources:
             if resource in {"checkout", "inventory"}:
-                function = CHECKOUT_FUNCTION if resource == "checkout" else INVENTORY_FUNCTION
+                function = self.functions[resource]
                 current: dict[str, Any] | None = None
                 try:
                     current = self._read_function_configuration(function)
@@ -741,24 +832,24 @@ class EvidenceTools:
         # The exact inventory table policy read is part of the access diagnosis.
         # PolicyNotFoundException is a known absent policy; other provider errors
         # remain visible and make configuration coverage partial.
-        table_arn = INVENTORY_TABLE_ARN_TEMPLATE.format(region=self.region, account=self.account_id)
+        table_arn = f"arn:aws:dynamodb:{self.region}:{self.account_id}:table/{self.inventory_table}"
         try:
             table_client = self._client("dynamodb")
             table_policy = table_client.get_resource_policy(ResourceArn=table_arn)
-            outputs.append({"kind": "dynamodb-resource-policy", "table": INVENTORY_TABLE, "tableArn": table_arn, "policyStatus": "present", "policy": self._project_policy(table_policy)})
+            outputs.append({"kind": "dynamodb-resource-policy", "table": self.inventory_table, "tableArn": table_arn, "policyStatus": "present", "policy": self._project_policy(table_policy)})
         except ClientError as exc:
             code = (exc.response.get("Error") or {}).get("Code")
             if code == "PolicyNotFoundException":
-                outputs.append({"kind": "dynamodb-resource-policy", "table": INVENTORY_TABLE, "tableArn": table_arn, "policyStatus": "absent"})
+                outputs.append({"kind": "dynamodb-resource-policy", "table": self.inventory_table, "tableArn": table_arn, "policyStatus": "absent"})
             else:
-                outputs.append({"kind": "dynamodb-resource-policy", "table": INVENTORY_TABLE, "tableArn": table_arn, "error": self._safe_error(exc)})
+                outputs.append({"kind": "dynamodb-resource-policy", "table": self.inventory_table, "tableArn": table_arn, "error": self._safe_error(exc)})
         except Exception as exc:
-            outputs.append({"kind": "dynamodb-resource-policy", "table": INVENTORY_TABLE, "tableArn": table_arn, "error": self._safe_error(exc)})
+            outputs.append({"kind": "dynamodb-resource-policy", "table": self.inventory_table, "tableArn": table_arn, "error": self._safe_error(exc)})
 
         configuration = current.get("configuration", {}) if isinstance(current, Mapping) else {}
         role_arn = str(configuration.get("Role", ""))
         role_name = role_arn.rsplit("/", 1)[-1]
-        if role_name not in INVENTORY_ROLE_NAMES:
+        if role_name not in self.inventory_roles:
             # Do not follow arbitrary role values returned by a provider.
             raise ValueError("Inventory execution role is outside the configured app roles")
         cache = role_access if role_access is not None else {}
@@ -788,7 +879,7 @@ class EvidenceTools:
         versions: list[Mapping[str, Any]] = []
         for _ in range(MAX_PAGES):
             self._check_deadline()
-            request: dict[str, Any] = {"FunctionName": INVENTORY_FUNCTION}
+            request: dict[str, Any] = {"FunctionName": self.functions["inventory"]}
             if marker:
                 request["Marker"] = marker
             try:
@@ -813,7 +904,7 @@ class EvidenceTools:
         # ARN or an empty version page.
         cache = role_access if role_access is not None else {}
         role_observations: list[dict[str, Any]] = []
-        for role_name in sorted(INVENTORY_ROLE_NAMES):
+        for role_name in sorted(self.inventory_roles):
             self._check_deadline()
             if role_name in cache:
                 continue
@@ -848,7 +939,7 @@ class EvidenceTools:
             if not role_arn:
                 continue
             role_name = role_arn.rsplit("/", 1)[-1]
-            if role_name not in INVENTORY_ROLE_NAMES:
+            if role_name not in self.inventory_roles:
                 invalid_versions += 1
                 continue
             projected = self._project_published_version(version, role_name)
@@ -907,7 +998,7 @@ class EvidenceTools:
             configuration["artifactSha256"] = artifact_sha
         return {
             "kind": "lambda-version",
-            "function": INVENTORY_FUNCTION,
+            "function": self.functions["inventory"],
             "roleName": role_name,
             "configuration": configuration,
         }
@@ -977,10 +1068,10 @@ class EvidenceTools:
             if attached_truncated:
                 outputs.append({"kind": "iam-attached-policies", "roleName": role_name, "error": "attached-policy pagination reached the bounded page limit"})
             for policy in attached_policies:
-                if str(policy.get("PolicyName", "")) != INVENTORY_DENY_POLICY_NAME:
+                if str(policy.get("PolicyName", "")) != self.inventory_deny_policy:
                     continue
                 policy_arn = str(policy.get("PolicyArn", ""))
-                expected_arn = INVENTORY_DENY_POLICY_ARN_TEMPLATE.format(account=self.account_id)
+                expected_arn = f"arn:aws:iam::{self.account_id}:policy/{self.inventory_deny_policy}"
                 if policy_arn != expected_arn:
                     outputs.append({"kind": "iam-deny-policy", "error": "configured Inventory deny policy ARN did not match"})
                     continue
@@ -1158,21 +1249,24 @@ class EvidenceTools:
         return text[:128] or "run"
 
     def _log_resources(self, resource: str) -> tuple[str, ...]:
-        return self._resources(resource, tuple(LOG_GROUPS), "log resource")
+        return self._resources(resource, tuple(self.log_groups), "log resource")
 
     def _metric_resources(self, resource: str) -> tuple[str, ...]:
         return self._resources(resource, ("gateway", "checkout", "inventory"), "metric resource")
 
     def _configuration_resources(self, resource: str) -> tuple[str, ...]:
         resource = {
-            CHECKOUT_FUNCTION.lower(): "checkout",
-            INVENTORY_FUNCTION.lower(): "inventory",
+            self.functions["checkout"].lower(): "checkout",
+            self.functions["inventory"].lower(): "inventory",
             "inventory_table": "inventory",
             "inventory_policy": "inventory",
             "inventory_role": "inventory",
             "table": "inventory",
             "policy": "inventory",
             "role": "inventory",
+            self.inventory_table.lower(): "inventory",
+            self.inventory_deny_policy.lower(): "inventory",
+            **{role.lower(): "inventory" for role in self.inventory_roles},
         }.get(str(resource).strip().lower(), resource)
         return self._resources(resource, ("checkout", "inventory"), "configuration resource")
 
@@ -1217,19 +1311,18 @@ class EvidenceTools:
             return metric in METRIC_NAMES["lambda"]
         return metric in set(METRIC_NAMES["gateway"]) | set(METRIC_NAMES["lambda"])
 
-    @staticmethod
-    def _resources(resource: str, allowed: Sequence[str], label: str) -> tuple[str, ...]:
+    def _resources(self, resource: str, allowed: Sequence[str], label: str) -> tuple[str, ...]:
         value = str(resource).strip().lower()
         if value == "all":
             return tuple(allowed)
-        for name, log_group in LOG_GROUPS.items():
+        for name, log_group in self.log_groups.items():
             if value == log_group.lower():
                 value = name
                 break
         value = {
-            CHECKOUT_FUNCTION.lower(): "checkout",
-            INVENTORY_FUNCTION.lower(): "inventory",
-            GATEWAY_API_NAME.lower(): "gateway",
+            self.functions["checkout"].lower(): "checkout",
+            self.functions["inventory"].lower(): "inventory",
+            self.gateway_name.lower(): "gateway",
         }.get(value, value)
         aliases = {"api": "gateway", "apigateway": "gateway", "lambda-checkout": "checkout", "lambda-inventory": "inventory"}
         value = aliases.get(value, value)
@@ -1293,11 +1386,11 @@ class EvidenceTools:
     def _history_resource_names(self, resources: Sequence[str]) -> tuple[str, ...]:
         names: list[str] = []
         if "gateway" in resources:
-            names.append(GATEWAY_API_NAME)
+            names.append(self.gateway_name)
         if "checkout" in resources:
-            names.append(CHECKOUT_FUNCTION)
+            names.append(self.functions["checkout"])
         if "inventory" in resources:
-            names.extend((INVENTORY_FUNCTION, INVENTORY_TABLE))
+            names.extend((self.functions["inventory"], self.inventory_table))
         return tuple(dict.fromkeys(names))
 
     # ------------------------------------------------------------------
@@ -1584,18 +1677,16 @@ class EvidenceTools:
             return value
         return candidate if parsed.tzinfo is not None and parsed.utcoffset() is not None else value
 
-    @staticmethod
-    def _is_app_resource(value: str) -> bool:
+    def _is_app_resource(self, value: str) -> bool:
         return any(
             token in value
             for token in (
-                CHECKOUT_FUNCTION,
-                INVENTORY_FUNCTION,
-                INVENTORY_TABLE,
-                GATEWAY_API_NAME,
-                "IncidentTriageDemoAppInventoryRole",
-                "IncidentTriageDemoAppInventoryDeniedRole",
-                INVENTORY_DENY_POLICY_NAME,
+                self.functions["checkout"],
+                self.functions["inventory"],
+                self.inventory_table,
+                self.gateway_name,
+                *self.inventory_roles,
+                self.inventory_deny_policy,
             )
         )
 
@@ -1669,4 +1760,4 @@ class EvidenceTools:
         return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-__all__ = ["EvidenceTools"]
+__all__ = ["EvidenceTools", "DEFAULT_RESOURCE_SCOPE", "normalize_resource_scope"]
