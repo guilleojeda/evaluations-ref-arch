@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 from pathlib import Path
 import tempfile
@@ -145,6 +146,7 @@ class NativeCaseBridgeTest(unittest.TestCase):
         }
         origin, sources = _merge_sources(baseline, query)
         self.assertEqual(origin["referenceTime"], "2026-11-26T19:46:31.452Z")
+        self.assertNotIn("resourceScope", origin, "historical captures without a scope stay schema-compatible")
         self.assertEqual(len(sources["logs"]["observations"]), 2)
         self.assertEqual(sources["logs"]["captureWindows"][1]["query"], {"filter": "AccessDenied"})
         self.assertEqual(
@@ -160,6 +162,104 @@ class NativeCaseBridgeTest(unittest.TestCase):
             {"history-narrow"},
         )
         self.assertEqual(_resource(sources["logs"], "inventory"), "inventory")
+
+    def test_merge_sources_preserves_named_scope_for_offline_replay(self) -> None:
+        scope = {
+            "logGroups": {
+                "gateway": "/aws/apigateway/reference-store",
+                "checkout": "/aws/lambda/ReferenceCheckout",
+                "inventory": "/aws/lambda/ReferenceInventoryRead",
+            },
+            "functions": {
+                "checkout": "ReferenceCheckout",
+                "inventory": "ReferenceInventoryRead",
+            },
+            "gatewayName": "reference-store",
+            "apiStage": "test",
+            "inventoryTable": "ReferenceStock",
+            "inventoryRoles": ["ReferenceInventoryHealthy", "ReferenceInventoryDenied"],
+            "inventoryDenyPolicy": "ReferenceInventoryReadDeny",
+        }
+        observed_at = "2026-11-26T19:46:00Z"
+        common = {
+            "scope": ["inventory"],
+            "window": {"start": "2026-11-26T19:40:00Z", "end": observed_at},
+            "observedAt": observed_at,
+            "completeness": "complete",
+            "observations": [],
+        }
+        configuration = {
+            **common,
+            "observations": [{
+                "kind": "lambda",
+                "function": scope["functions"]["inventory"],
+                "MemorySize": 256,
+                "Version": "12",
+                "Role": "ReferenceInventoryHealthy",
+                "observedAt": observed_at,
+            }],
+        }
+        baseline = {
+            "runId": "scoped-run",
+            "alarmArn": "arn:aws:cloudwatch:us-east-1:1:alarm:Scoped",
+            "transitionAt": observed_at,
+            "resourceScope": scope,
+            "observations": {
+                "logs": {**common, "observations": [{"resource": "inventory", "fields": {"error": "AccessDenied"}}]},
+                "metrics": common,
+                "configuration": configuration,
+                "changeHistory": common,
+            },
+        }
+        query = {
+            "runId": baseline["runId"],
+            "alarmArn": baseline["alarmArn"],
+            "transitionAt": baseline["transitionAt"],
+            "resourceScope": copy.deepcopy(scope),
+            "results": [],
+        }
+
+        origin, sources = _merge_sources(baseline, query)
+        self.assertEqual(origin["resourceScope"], scope)
+        bundle_path = Path(self.temp.name) / "scoped-capture.json"
+        write_bundle(bundle_path, origin=origin, sources=sources)
+        tools = CapturedEvidenceTools.load(bundle_path, reference_time=observed_at)
+        result = tools.read_configuration(resource="inventory")
+        self.assertEqual(result["scope"], ["inventory"])
+        self.assertEqual(result["observations"][0]["function"], scope["functions"]["inventory"])
+
+        conflicting = copy.deepcopy(query)
+        conflicting["resourceScope"] = {
+            **scope,
+            "functions": {**scope["functions"], "inventory": "OtherInventory"},
+        }
+        with self.assertRaisesRegex(bridge.BridgeError, "resource scopes disagree"):
+            _merge_sources(baseline, conflicting)
+
+        trace_meta = {
+            "sessionId": "scope-session",
+            "runIds": ["scoped-run"],
+            "alarms": [baseline["alarmArn"]],
+            "transitions": ["2026-11-26T19:46:00.000Z"],
+        }
+        run_record = {
+            "runId": "scoped-run",
+            "runtimeSessionId": "scope-session",
+            "pk": baseline["alarmArn"],
+            "sk": "2026-11-26T19:46:00.000Z",
+            "alarmArn": baseline["alarmArn"],
+            "resourceScope": copy.deepcopy(scope),
+            "captureRef": {
+                "bucket": "evidence",
+                "baselineKey": "baseline.json",
+                "queryResultsKey": "query-results.json",
+                "resourceScope": copy.deepcopy(scope),
+            },
+        }
+        self.assertEqual(_run_record(run_record, trace_meta)["resourceScope"], scope)
+        run_record["captureRef"]["resourceScope"]["functions"]["inventory"] = "OtherInventory"
+        with self.assertRaisesRegex(bridge.BridgeError, "resource scopes disagree"):
+            _run_record(run_record, trace_meta)
 
     def test_narrow_metric_capture_keeps_earlier_metric_metadata_for_replay(self) -> None:
         def metric_entry(name: str, query_id: str) -> dict[str, object]:

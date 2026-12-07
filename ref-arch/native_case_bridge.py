@@ -57,6 +57,7 @@ ROOT = _reference_root()
 sys.path.insert(0, str(ROOT))
 
 from captured_evidence import write_bundle  # noqa: E402
+from evidence import normalize_resource_scope  # noqa: E402
 from investigation import restore_action_projection  # noqa: E402
 from reviewed_cases import candidate_input, freeze_case, validate_case  # noqa: E402
 
@@ -214,6 +215,31 @@ def _trace(path: Path, expected_trace: str, expected_session: str) -> dict[str, 
     }
 
 
+def _consistent_resource_scope(
+    documents: Sequence[tuple[str, Mapping[str, Any]]],
+) -> dict[str, Any] | None:
+    """Validate explicit scope copies across a capture and return one value."""
+
+    candidates: list[tuple[str, dict[str, Any]]] = []
+    for label, document in documents:
+        if "resourceScope" not in document:
+            continue
+        raw_scope = document["resourceScope"]
+        if not isinstance(raw_scope, Mapping):
+            raise BridgeError(f"{label}.resourceScope is not a valid resource scope")
+        try:
+            candidates.append((label, normalize_resource_scope(raw_scope)))
+        except (TypeError, ValueError) as exc:
+            raise BridgeError(f"{label}.resourceScope is not a valid resource scope") from exc
+    if not candidates:
+        return None
+    first = candidates[0][1]
+    if any(scope != first for _, scope in candidates[1:]):
+        sources = ", ".join(source for source, _ in candidates)
+        raise BridgeError(f"authoritative resource scopes disagree: {sources}")
+    return copy.deepcopy(first)
+
+
 def _run_record(value: Mapping[str, Any], trace_meta: Mapping[str, Any]) -> dict[str, Any]:
     run = value.get("run") if isinstance(value.get("run"), Mapping) else value
     run_id = _str(run.get("runId"), "run.runId")
@@ -237,7 +263,18 @@ def _run_record(value: Mapping[str, Any], trace_meta: Mapping[str, Any]) -> dict
         raise BridgeError("run record partition key differs from the selected alarm")
     if run.get("sk") is not None and _iso(_time(run["sk"], "run.sk")) != trace_meta.get("transitions", [None])[0]:
         raise BridgeError("run record sort key differs from the selected transition")
-    return {"runId": run_id, "bucket": bucket, "baselineKey": baseline_key, "queryResultsKey": query_key, "accountId": parts[4], "region": parts[3]}
+    resource_scope = _consistent_resource_scope(
+        [("run", run), ("run.captureRef", capture)]
+    )
+    return {
+        "runId": run_id,
+        "bucket": bucket,
+        "baselineKey": baseline_key,
+        "queryResultsKey": query_key,
+        "accountId": parts[4],
+        "region": parts[3],
+        **({"resourceScope": resource_scope} if resource_scope is not None else {}),
+    }
 
 
 def _fetch_run_record(
@@ -294,7 +331,16 @@ def _download_sources(run: Mapping[str, Any], profile: str | None, region: str |
         if not isinstance(value, Mapping):
             raise BridgeError(f"downloaded {label} is not an object")
         return dict(value)
-    return get(run["baselineKey"], "baseline"), get(run["queryResultsKey"], "query results")
+    baseline = get(run["baselineKey"], "baseline")
+    query = get(run["queryResultsKey"], "query results")
+    scope = _consistent_resource_scope(
+        [("run.captureRef", run), ("baseline", baseline), ("query results", query)]
+    )
+    if scope is not None and "resourceScope" not in baseline:
+        # The capture reference is authoritative for the live run. Preserve it
+        # at the bundle origin even when an older baseline omitted the field.
+        baseline["resourceScope"] = scope
+    return baseline, query
 
 
 def _source_rows(baseline: Mapping[str, Any], query: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
@@ -362,6 +408,9 @@ def _merge_metric_query(values: Sequence[Mapping[str, Any]]) -> dict[str, Any] |
 
 
 def _merge_sources(baseline: Mapping[str, Any], query: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    resource_scope = _consistent_resource_scope(
+        [("baseline", baseline), ("query results", query)]
+    )
     rows = _source_rows(baseline, query)
     merged: dict[str, dict[str, Any]] = {}
     for name, values in rows.items():
@@ -424,6 +473,8 @@ def _merge_sources(baseline: Mapping[str, Any], query: Mapping[str, Any]) -> tup
         "capturedAt": query.get("capturedAt") or baseline.get("capturedAt"),
         "referenceTime": reference,
     }
+    if resource_scope is not None:
+        origin["resourceScope"] = resource_scope
     return origin, merged
 
 
