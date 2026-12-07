@@ -222,7 +222,7 @@ class RuntimeAcceptanceTests(unittest.TestCase):
         invalid_reports.append(invalid_action)
         missing_policy_detail = report()
         missing_policy_detail["recommendation"] = {
-            "action": "Restore inventory access", "target": "inventory", "value": None, "unit": None,
+            "action": "Restore inventory access", "target": "checkout", "value": None, "unit": None,
         }
         invalid_reports.append(missing_policy_detail)
         missing_other_explanation = report()
@@ -300,6 +300,9 @@ class RuntimeAcceptanceTests(unittest.TestCase):
         with isolated_runtime(AgentScript(), FakeAWSBoundary()) as (module, _):
             schema = StructuredOutputTool(module.InvestigationReport).tool_spec["inputSchema"]["json"]
             value_schema = schema["properties"]["recommendation"]["properties"]["value"]
+            recommendation_required = set(schema["properties"]["recommendation"].get("required", []))
+            self.assertNotIn("value", recommendation_required, "restore action-only output must not require a version field")
+            self.assertNotIn("unit", recommendation_required, "restore action-only output must not require a version unit")
             self.assertEqual({"string", "integer", "null"}, set(value_schema["type"]))
             description = value_schema["description"].lower()
             for meaning in ("integer", "mb", "version", "explanation"):
@@ -307,6 +310,8 @@ class RuntimeAcceptanceTests(unittest.TestCase):
 
             recommendations = (
                 {"action": "Increase memory", "target": "inventory", "value": 512, "unit": "MB"},
+                {"action": "Restore inventory access", "target": "inventory"},
+                {"action": "Restore inventory access", "target": "inventory", "value": None, "unit": None},
                 {"action": "Restore inventory access", "target": "inventory", "value": "42", "unit": "version"},
                 {"action": "Other", "target": None, "value": "The evidence does not support a configuration change.", "unit": None},
             )
@@ -318,9 +323,7 @@ class RuntimeAcceptanceTests(unittest.TestCase):
 
             invalid_recommendations = (
                 {"action": "Restore inventory access", "target": "inventory", "value": "policy statement 4", "unit": None},
-                {"action": "Restore inventory access", "target": "inventory", "value": None, "unit": None},
                 {"action": "Restore inventory access", "target": "inventory", "value": "  ", "unit": None},
-                {"action": "Restore inventory access", "target": "inventory", "unit": None},
                 {"action": "Other", "target": None, "value": None, "unit": None},
                 {"action": "Other", "target": None, "unit": None},
             )

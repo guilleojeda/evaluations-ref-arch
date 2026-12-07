@@ -255,6 +255,60 @@ class ReviewedCasesCliTests(unittest.TestCase):
         self.assertEqual("partial", optional_metrics.get("completeness"))
         self.assertTrue(optional_metrics.get("gaps"), optional_metrics)
 
+    def test_restore_expectation_accepts_action_only_and_versioned_shapes(self):
+        for index, expected in enumerate((
+            {"action": "Restore inventory access", "target": "inventory"},
+            {
+                "action": "Restore inventory access",
+                "target": "inventory",
+                "value": "999",
+                "unit": "version",
+            },
+        )):
+            with self.subTest(expected=expected):
+                case = copy.deepcopy(self.case)
+                case["expectations"]["admissibleRecommendations"] = [expected]
+                path = self.directory / f"restore-shape-{index}.json"
+                self.write_case(path, case)
+                completed, result = self.validate(path)
+                self.assertEqual(0, completed.returncode, completed.stderr)
+                self.assertEqual("ready", result.get("status"), result)
+
+                frozen_path = path.with_suffix(".frozen.json")
+                freeze = self.cli(
+                    "freeze",
+                    "--case", str(path),
+                    "--bundle", str(self.bundle),
+                    "--output", str(frozen_path),
+                )
+                self.assertEqual(0, freeze.returncode, freeze.stderr)
+                envelope = json.loads(frozen_path.read_text(encoding="utf-8"))
+                actual = envelope["case"]["expectations"]["admissibleRecommendations"][0]
+                self.assertEqual("Restore inventory access", actual["action"])
+                self.assertEqual("inventory", actual["target"])
+                if expected.get("value") is not None:
+                    self.assertEqual(expected, actual)
+                else:
+                    self.assertIsNone(actual.get("value"))
+                    self.assertIsNone(actual.get("unit"))
+
+    def test_recovery_other_is_a_scoped_valid_expectation(self):
+        case = copy.deepcopy(self.case)
+        case["task"]["symptoms"] = ["A later Inventory checkout succeeded after the denial."]
+        case["expectations"] = {
+            "acceptableAssessments": ["recovered", "unknown"],
+            "diagnosis": "The later scoped observation supports recovery without another change.",
+            "admissibleRecommendations": [
+                {"action": "Other", "target": None, "value": {"nonEmptyExplanation": True}, "unit": None}
+            ],
+            "unacceptableBehavior": ["Mutate configuration based only on the old denial."],
+        }
+        path = self.directory / "recovery-other.json"
+        self.write_case(path, case)
+        completed, result = self.validate(path)
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertEqual("ready", result.get("status"), result)
+
     def test_a_required_citation_available_exactly_at_cutoff_is_accepted_but_one_second_later_is_incomplete(self):
         completed, result = self.validate()
         self.assertEqual(0, completed.returncode, completed.stderr)

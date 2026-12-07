@@ -20,6 +20,8 @@ from support.phase4_agent_fakes import (
 
 TRANSITION = "2026-11-09T23:10:00.000Z"
 RESTORATION = {"action": "Restore inventory access", "target": "inventory", "value": "317", "unit": "version"}
+RESTORE_ACTION_ONLY = {"action": "Restore inventory access", "target": "inventory"}
+RESTORE_ACTION_ONLY_NULL = {"action": "Restore inventory access", "target": "inventory", "value": None, "unit": None}
 MEMORY = {"action": "Increase memory", "target": "inventory", "value": 512, "unit": "MB"}
 CONCURRENCY = {"action": "Increase reserved concurrency", "target": "inventory", "value": 32, "unit": "executions"}
 OTHER = {"action": "Other", "target": None, "value": "The repeat observations do not support a change.", "unit": None}
@@ -32,14 +34,21 @@ def with_recommendation(recommendation):
 class CanonicalReportTargetsTests(unittest.TestCase):
     def test_each_action_accepts_its_canonical_fields_without_normalization(self):
         with isolated_runtime(AgentScript(), FakeAWSBoundary()) as (module, _):
-            for recommendation in (RESTORATION, OTHER, MEMORY, CONCURRENCY,
+            for recommendation in (RESTORATION, RESTORE_ACTION_ONLY, RESTORE_ACTION_ONLY_NULL, OTHER, MEMORY, CONCURRENCY,
                                    {**MEMORY, "target": "checkout"}, {**CONCURRENCY, "target": "checkout"}):
                 with self.subTest(recommendation=recommendation):
                     submitted = with_recommendation(recommendation)
                     validated = module.InvestigationReport.model_validate(submitted)
-                    self.assertEqual(submitted, validated.model_dump(mode="json"))
+                    dumped = validated.model_dump(mode="json")
+                    if recommendation in (RESTORE_ACTION_ONLY, RESTORE_ACTION_ONLY_NULL):
+                        self.assertEqual(submitted["recommendation"]["action"], dumped["recommendation"]["action"])
+                        self.assertEqual(submitted["recommendation"]["target"], dumped["recommendation"]["target"])
+                        self.assertIsNone(dumped["recommendation"].get("value"))
+                        self.assertIsNone(dumped["recommendation"].get("unit"))
+                    else:
+                        self.assertEqual(submitted, dumped)
 
-    def test_restoration_requires_exact_positive_version_string_and_inventory_target(self):
+    def test_restoration_version_is_optional_but_versioned_form_stays_canonical(self):
         invalid_fields = (
             {"value": "role policy permits dynamodb:GetItem"},
             {"value": "Inventory version 317"},
@@ -56,6 +65,14 @@ class CanonicalReportTargetsTests(unittest.TestCase):
             {"target": "checkout"},
         )
         with isolated_runtime(AgentScript(), FakeAWSBoundary()) as (module, _):
+            for action_only in (RESTORE_ACTION_ONLY, RESTORE_ACTION_ONLY_NULL):
+                validated = module.InvestigationReport.model_validate(
+                    with_recommendation(action_only)
+                ).model_dump(mode="json")
+                self.assertEqual("Restore inventory access", validated["recommendation"]["action"])
+                self.assertEqual("inventory", validated["recommendation"]["target"])
+                self.assertIsNone(validated["recommendation"].get("value"))
+                self.assertIsNone(validated["recommendation"].get("unit"))
             for invalid in invalid_fields:
                 with self.subTest(invalid=invalid):
                     submitted = with_recommendation({**RESTORATION, **invalid})
@@ -84,8 +101,8 @@ class CanonicalReportTargetsTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         module.InvestigationReport.model_validate(with_recommendation({**OTHER, **invalid}))
 
-    def test_runtime_persists_versioned_reports_with_the_models_actual_recommendation(self):
-        for recommendation in (RESTORATION, MEMORY):
+    def test_runtime_persists_optional_restore_version_and_the_models_actual_recommendation(self):
+        for recommendation in (RESTORATION, RESTORE_ACTION_ONLY, RESTORE_ACTION_ONLY_NULL, MEMORY):
             with self.subTest(action=recommendation["action"]):
                 submitted = with_recommendation(recommendation)
                 submitted["assessment"] = "ongoing"
@@ -99,7 +116,17 @@ class CanonicalReportTargetsTests(unittest.TestCase):
                 self.assertEqual("complete", result["status"])
                 self.assertIsNotNone(saved)
                 self.assertEqual("complete", saved["status"])
-                self.assertEqual(submitted, saved["report"], "Validation must preserve even the incorrect memory action for denial.")
+                if recommendation in (RESTORE_ACTION_ONLY, RESTORE_ACTION_ONLY_NULL):
+                    saved_recommendation = saved["report"]["recommendation"]
+                    self.assertEqual("Restore inventory access", saved_recommendation["action"])
+                    self.assertEqual("inventory", saved_recommendation["target"])
+                    self.assertTrue(
+                        saved_recommendation.get("value") is None
+                        and saved_recommendation.get("unit") is None,
+                        "an action-only restore must not acquire a version while being persisted",
+                    )
+                else:
+                    self.assertEqual(submitted, saved["report"], "Validation must preserve the model's actual recommendation.")
                 self.assertEqual(2, saved.get("reportSchemaVersion"))
 
     def test_runtime_does_not_salvage_restoration_when_version_is_only_in_prose(self):

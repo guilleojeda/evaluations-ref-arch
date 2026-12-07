@@ -68,6 +68,141 @@ class OriginalTraceTest(unittest.TestCase):
         self.assertTrue(matches(expected, actual))
         self.assertFalse(matches(expected, {**actual, "action": "Increase memory", "value": 512, "unit": "MB"}))
 
+    def test_action_only_restore_keeps_authored_response_separate_from_effective_reference(self):
+        source = {
+            "trace_id": "selected-trace",
+            "session_id": "source-session",
+            "cloudwatch_logs": {"log_group_names": ["test/runtime"]},
+        }
+        authored = "The analyst wrote: restore access after checking the permissions evidence."
+        case = {
+            "scenario_id": "sample",
+            "metadata": {
+                "source": source,
+                "expected_recommendation": {
+                    "action": "Restore inventory access", "target": "inventory",
+                },
+            },
+            "turns": [{
+                "input": "Investigate the alarm.\nStarted: 2026-01-01T12:00:05Z",
+                "expected_response": authored,
+            }],
+        }
+        recorded = {
+            "traceId": "selected-trace",
+            "name": "incident_triage.investigation",
+            "attributes": {
+                "incident.report": json.dumps({
+                    "recommendation": {
+                        "action": "Restore inventory access", "target": "inventory",
+                    },
+                }),
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            Path("denial-case.json").write_text(json.dumps(case))
+            with patch.object(cloudwatch_span_helper, "fetch_spans_from_cloudwatch", return_value=[recorded]), \
+                 patch("boto3.Session") as session:
+                session.return_value.region_name = "test-region"
+                evaluate = session.return_value.client.return_value.evaluate
+                evaluate.return_value = {"evaluationResults": [{
+                    "label": "Correct", "value": 1.0, "explanation": "The diagnosis is grounded.",
+                }]}
+                runpy.run_path(str(SCRIPT), run_name="__main__")
+            request = evaluate.call_args.kwargs
+            reference, = request["evaluationReferenceInputs"]
+            effective = reference["expectedResponse"]["text"]
+            self.assertEqual(effective, json.loads(Path("original-score.json").read_text())["judgeReference"])
+            self.assertNotEqual(effective, authored)
+            normalized_effective = effective.casefold()
+            self.assertNotIn("lambda version 42", normalized_effective)
+            self.assertTrue(
+                any(marker in normalized_effective for marker in (
+                    "version is optional", "optional version", "version is not required",
+                    "no version is required", "omit the version", "version is irrelevant",
+                )),
+                effective,
+            )
+            summary = json.loads(Path("original-score.json").read_text())
+            self.assertEqual(summary["expectedResponse"], authored)
+            self.assertEqual(summary["expectedAction"], case["metadata"]["expected_recommendation"])
+            self.assertEqual(summary["actualAction"], case["metadata"]["expected_recommendation"])
+            self.assertEqual(summary["exactAction"], "PASS")
+
+    def test_missing_report_is_incomplete_before_managed_scoring(self):
+        source = {
+            "trace_id": "selected-trace",
+            "session_id": "source-session",
+            "cloudwatch_logs": {"log_group_names": ["test/runtime"]},
+        }
+        case = {
+            "scenario_id": "sample",
+            "metadata": {
+                "source": source,
+                "expected_recommendation": {"action": "Other", "target": None, "unit": None},
+            },
+            "turns": [{
+                "input": "Investigate the alarm.\nStarted: 2026-01-01T12:00:05Z",
+                "expected_response": "Keep the recovered configuration.",
+            }],
+        }
+        incomplete = {
+            "traceId": "selected-trace",
+            "name": "incident_triage.investigation",
+            "attributes": {},
+        }
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            Path("denial-case.json").write_text(json.dumps(case))
+            with patch.object(cloudwatch_span_helper, "fetch_spans_from_cloudwatch", return_value=[incomplete]), \
+                 patch("boto3.Session") as session:
+                session.return_value.region_name = "test-region"
+                evaluate = session.return_value.client.return_value.evaluate
+                with self.assertRaisesRegex(SystemExit, "no completed investigation report"):
+                    runpy.run_path(str(SCRIPT), run_name="__main__")
+                evaluate.assert_not_called()
+
+    def test_report_from_another_trace_does_not_satisfy_the_selected_case(self):
+        source = {
+            "trace_id": "selected-trace",
+            "session_id": "source-session",
+            "cloudwatch_logs": {"log_group_names": ["test/runtime"]},
+        }
+        case = {
+            "scenario_id": "sample",
+            "metadata": {
+                "source": source,
+                "expected_recommendation": {"action": "Other", "target": None, "unit": None},
+            },
+            "turns": [{
+                "input": "Investigate the alarm.\nStarted: 2026-01-01T12:00:05Z",
+                "expected_response": "Keep the recovered configuration.",
+            }],
+        }
+        selected_trace = {
+            "traceId": "selected-trace", "name": "chat", "attributes": {},
+        }
+        stale_report = {
+            "traceId": "stale-trace",
+            "name": "incident_triage.investigation",
+            "attributes": {
+                "incident.report": json.dumps({
+                    "recommendation": {"action": "Other", "target": None, "unit": None},
+                }),
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            Path("denial-case.json").write_text(json.dumps(case))
+            with patch.object(
+                cloudwatch_span_helper,
+                "fetch_spans_from_cloudwatch",
+                return_value=[selected_trace, stale_report],
+            ), patch("boto3.Session") as session:
+                session.return_value.region_name = "test-region"
+                evaluate = session.return_value.client.return_value.evaluate
+                with self.assertRaisesRegex(SystemExit, "no completed investigation report"):
+                    runpy.run_path(str(SCRIPT), run_name="__main__")
+                evaluate.assert_not_called()
+
     def test_an_unreviewed_draft_never_calls_aws(self):
         with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
             Path("denial-case.json").write_text('{"turns":[{"input":"Investigate this alarm"}]}')

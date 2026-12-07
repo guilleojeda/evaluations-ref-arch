@@ -85,7 +85,7 @@ class _LambdaConcurrencyErrorClient:
 
 
 class EvidenceProviderTests(unittest.TestCase):
-    def make_tools(self, boundary: FakeAWSBoundary | None = None):
+    def make_tools(self, boundary: FakeAWSBoundary | None = None, **provider_settings):
         boundary = boundary or FakeAWSBoundary()
         charges: list[int] = []
         tools = EvidenceTools(
@@ -101,6 +101,7 @@ class EvidenceProviderTests(unittest.TestCase):
             started_at="2026-11-09T23:10:01.000Z",
             deadline_monotonic=time.monotonic() + 60,
             charge_tool_call=lambda: charges.append(1),
+            **provider_settings,
         )
         return tools, boundary, charges
 
@@ -117,6 +118,69 @@ class EvidenceProviderTests(unittest.TestCase):
         self.assertEqual(4, len(charges))
         self.assertTrue(boundary.calls)
         self.assertTrue(all("Controller" not in json.dumps(request, default=str) for _, _, request in boundary.calls))
+
+    def test_read_only_tools_use_the_supplied_resource_scope(self):
+        boundary = _DynamoPolicyBoundary()
+        scope = {
+            "logGroups": {
+                "gateway": "/aws/apigateway/reference-store",
+                "checkout": "/aws/lambda/ReferenceCheckout",
+                "inventory": "/aws/lambda/ReferenceInventoryRead",
+            },
+            "functions": {"checkout": "ReferenceCheckout", "inventory": "ReferenceInventoryRead"},
+            "gatewayName": "reference-store",
+            "apiStage": "test",
+            "inventoryTable": "ReferenceStock",
+            "inventoryRoles": ["ReferenceInventoryHealthy", "ReferenceInventoryDenied"],
+            "inventoryDenyPolicy": "ReferenceInventoryReadDeny",
+        }
+        function = scope["functions"]["inventory"]
+        role = scope["inventoryRoles"][1]
+        boundary.responses[("lambda", "get_function_configuration")] = {
+            "FunctionName": function, "MemorySize": 256,
+            "Role": f"arn:aws:iam::123456789012:role/{role}", "Version": "12",
+        }
+        policy_arn = f"arn:aws:iam::123456789012:policy/{scope['inventoryDenyPolicy']}"
+        boundary.responses[("iam", "list_attached_role_policies")] = {
+            "AttachedPolicies": [
+                {"PolicyName": scope["inventoryDenyPolicy"], "PolicyArn": policy_arn},
+                {"PolicyName": "UnrelatedInventoryPolicy", "PolicyArn": "arn:aws:iam::123456789012:policy/UnrelatedInventoryPolicy"},
+            ],
+        }
+        tools, _, _ = self.make_tools(boundary, resource_scope=scope)
+
+        tools.search_logs(resource="inventory")
+        tools.read_metrics(resource="gateway")
+        tools.read_metrics(resource="inventory")
+        tools.read_configuration(resource="inventory")
+        tools.read_change_history(resource="gateway")
+        tools.read_change_history(resource="inventory")
+
+        log_groups = {request["logGroupName"] for service, operation, request in boundary.calls
+                      if service == "logs" and operation == "filter_log_events"}
+        self.assertEqual({scope["logGroups"]["inventory"]}, log_groups)
+        dimensions = {(item["Name"], item["Value"])
+                      for service, operation, request in boundary.calls
+                      if service == "cloudwatch" and operation == "get_metric_data"
+                      for query in request["MetricDataQueries"]
+                      for item in query["MetricStat"]["Metric"]["Dimensions"]}
+        self.assertEqual({("ApiId", "api-123456"), ("Stage", "test"), ("FunctionName", function)}, dimensions)
+        self.assertEqual({function}, {request["FunctionName"] for service, _, request in boundary.calls
+                                     if service == "lambda" and "FunctionName" in request})
+        self.assertEqual(set(scope["inventoryRoles"]),
+                         {request["RoleName"] for service, _, request in boundary.calls
+                          if service == "iam" and "RoleName" in request})
+        self.assertEqual([{"ResourceArn": "arn:aws:dynamodb:us-east-1:123456789012:table/ReferenceStock"}],
+                         boundary.dynamodb_policy_calls)
+        history = {item["AttributeValue"] for service, operation, request in boundary.calls
+                   if service == "cloudtrail" and operation == "lookup_events" for item in request["LookupAttributes"]}
+        self.assertEqual({scope["gatewayName"], function, scope["inventoryTable"]}, history)
+        self.assertEqual({policy_arn}, {request["PolicyArn"] for service, operation, request in boundary.calls
+                                       if service == "iam" and operation == "get_policy"})
+        before = len(boundary.calls)
+        with self.assertRaises(ValueError):
+            tools.search_logs(resource="unrelated-function")
+        self.assertEqual(before, len(boundary.calls))
 
     def test_gateway_metrics_use_api_id_stage_and_preserve_status_code(self):
         boundary = FakeAWSBoundary()

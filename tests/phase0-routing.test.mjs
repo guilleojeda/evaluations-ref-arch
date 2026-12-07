@@ -53,6 +53,11 @@ test('the CI selector identifies component, shared, and documentation changes ac
   const exactAction = commit('examples/live-denial/score_denial.py');
   const caseSelection = commit('scripts/early_audience_gate.py');
   const nativeAudienceRegistration = commit('scripts/prepare_audience_gate.py');
+  const referenceNotes = commit('ref-arch/README.md');
+  const referencePrompt = commit('ref-arch/prompt.py');
+  const referenceLock = commit('ref-arch/uv.lock');
+  const referenceGate = commit('ref-arch/release_gate.py');
+  const referenceFastCheck = commit('ref-arch/examples/live-denial/strands_denial.py');
 
 
   assert.deepEqual(affected(baseline, docs), []);
@@ -74,6 +79,13 @@ test('the CI selector identifies component, shared, and documentation changes ac
   assert.deepEqual(affected(submittedCase, exactAction), ['agent']);
   assert.deepEqual(affected(exactAction, caseSelection), ['agent']);
   assert.deepEqual(affected(caseSelection, nativeAudienceRegistration), ['agent']);
+  assert.deepEqual({
+    notes: affected(nativeAudienceRegistration, referenceNotes),
+    prompt: affected(referenceNotes, referencePrompt),
+    lock: affected(referencePrompt, referenceLock),
+    gate: affected(referenceLock, referenceGate),
+    fastCheck: affected(referenceGate, referenceFastCheck),
+  }, { notes: [], prompt: ['agent'], lock: ['agent'], gate: ['agent'], fastCheck: ['agent'] });
 
   assert.deepEqual(affected(baseline, controller), ['app', 'controller'],
     'an earlier relevant change remains visible when comparing with the last successful revision');
