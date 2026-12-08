@@ -109,8 +109,8 @@ checkout. The repaired wording is:
 
 Run the identical native command once more, save the result under a new name,
 and show the changed effective prompt hash. The case, trace, model, and
-evidence history must remain the same. If the edit fails, preserve the edit and
-use the recorded result, labeled as recorded.
+evidence history must remain the same. If the edit fails or both runs return
+the same verdict, show the recorded comparison and identify it as recorded.
 
 ## Repaired incident and CI result
 

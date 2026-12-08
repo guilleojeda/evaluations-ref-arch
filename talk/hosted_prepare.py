@@ -532,12 +532,16 @@ def wait_for_native_alarm_ok(
     *,
     timeout_seconds: float = 60.0,
     sleep: Callable[[float], None] | None = None,
+    eligible_after: dt.datetime | None = None,
+    keep_catalog_active: Reader | None = None,
+    now: Callable[[], dt.datetime] | None = None,
 ) -> Mapping[str, Any]:
     """Bounded read-only native alarm wait; never changes hosted state."""
     if timeout_seconds <= 0 or not math.isfinite(timeout_seconds):
         raise PreparationError("native alarm timeout must be positive and finite")
     clock = time.monotonic
     pause = sleep or time.sleep
+    wall_time = now or (lambda: dt.datetime.now(dt.timezone.utc))
     deadline = clock() + timeout_seconds
     last: Mapping[str, Any] | None = None
     while True:
@@ -550,11 +554,47 @@ def wait_for_native_alarm_ok(
         except (OSError, TimeoutError) as error:
             raise PreparationError("native alarm read failed") from error
         last = mapping(value, "native alarm readback")
-        if _alarm_state(last) == "OK":
+        if _alarm_state(last) == "OK" and (
+            eligible_after is None or native_healthy_bucket_after(last, eligible_after, wall_time())
+        ):
             return last
         if clock() >= deadline:
-            raise PreparationError(f"native alarm did not return OK before the read-only timeout (last state {_alarm_state(last)!r})")
+            raise PreparationError(f"native alarm did not confirm a healthy datapoint before the read-only timeout (last state {_alarm_state(last)!r})")
+        if keep_catalog_active is not None:
+            read_with_timeout(keep_catalog_active, "/api/products", max(0.01, deadline - clock()))
         pause(min(10.0, max(0.01, deadline - clock())))
+
+
+def settle_cleanup_alarm(directory, recovery, app, alarm_reader, recovery_window):
+    """For a verified Recover, require eligible CloudWatch data before selection."""
+    path = directory / "cleanup-alarm.json"
+    saved = load_json(path, "cleanup alarm journal") if path.exists() else None
+    now = dt.datetime.now(dt.timezone.utc)
+    if recovery is not None:
+        finished = parse_time(recovery.get("finishedAt"), "Recover finish time")
+        boundary = finished.replace(second=0, microsecond=0)
+        if saved is None:
+            saved = {"recoverActionId": action_id(recovery.get("id"), "Recover action ID"),
+                     "eligibleAfter": boundary.isoformat(), "status": "pending",
+                     "deadlineAt": (now + dt.timedelta(seconds=recovery_window)).isoformat()}
+            write_private(path, saved)
+        elif saved.get("recoverActionId") != recovery.get("id") or saved.get("eligibleAfter") != boundary.isoformat():
+            raise PreparationError("cleanup alarm journal belongs to another Recover action")
+    if saved is None:
+        return wait_for_native_alarm_ok(alarm_reader, timeout_seconds=recovery_window)
+    boundary = parse_time(saved["eligibleAfter"], "Recover alarm boundary")
+    remaining = (parse_time(saved["deadlineAt"], "cleanup alarm cutoff") - now).total_seconds()
+    if remaining <= 0:
+        alarm = alarm_reader(5.0)
+        if not native_healthy_bucket_after(alarm, boundary, dt.datetime.now(dt.timezone.utc)):
+            raise CatalogRecoveryCutoff("Cleanup could not confirm a healthy alarm datapoint. Verify the alarm and resume the same cleanup session.", saved)
+    else:
+        alarm = wait_for_native_alarm_ok(alarm_reader, timeout_seconds=remaining,
+                                         eligible_after=boundary, keep_catalog_active=app)
+    saved["status"] = "verified"
+    saved["evaluatedBucket"] = native_healthy_bucket_after(alarm, boundary, dt.datetime.now(dt.timezone.utc))
+    write_private(path, saved)
+    return alarm
 
 
 class ResetAlarmRecovery:

@@ -870,7 +870,7 @@ def _cleanup(args: argparse.Namespace, root: Path, session: Path) -> dict[str, A
                 recovery_state[key] = None
         return hosted.recovery_required(recovery_state)
 
-    recovered = False
+    recover_action = action_rows.get("recover")
     if controller_requires_recovery(raw_state) or native_requires_recovery(native_live):
         recover = {"kind": "recover", "confirmQuiet": True}
         recover_action = hosted.run_action(
@@ -893,11 +893,12 @@ def _cleanup(args: argparse.Namespace, root: Path, session: Path) -> dict[str, A
                 f"cleanup could not complete Recover action {recover_id!r} "
                 f"({recover_action.get('status')!r}); resume with the same action ID"
             )
-        recovered = True
-    if recovered:
-        hosted.wait_for_native_alarm_ok(
-            inputs["alarmReader"], timeout_seconds=args.recovery_window
-        )
+    last_configuration = raw_state.get("currentConfigurationAction")
+    if recover_action is None and isinstance(last_configuration, Mapping) and (
+        last_configuration.get("kind"), last_configuration.get("status")
+    ) == ("recover", "completed"):
+        recover_action = last_configuration
+    hosted.settle_cleanup_alarm(session, recover_action, app, inputs["alarmReader"], args.recovery_window)
     observation = hosted.collect_observation(
         controller, app, max_alarm_age_seconds=args.max_alarm_age, allow_alarm_failure=True
     )
@@ -924,8 +925,9 @@ def _cleanup(args: argparse.Namespace, root: Path, session: Path) -> dict[str, A
     final_selected = final["raw"]["alarmBody"].get("selectedAgent")
     if not isinstance(final_selected, Mapping) or final_selected.get("candidateId") != "faulty":
         _fail("cleanup did not verify the Faulty publication selection")
-    native_final = fresh_native()
-    native_final = validate_native_healthy(native_final)
+    native_final = validate_native_healthy(validate_native_readback(
+        inputs["nativeReader"](), account=EXPECTED_ACCOUNT, region=EXPECTED_REGION
+    ))
     hosted.validate_settled_business(final["raw"], native_final)
     if selection_action is None:
         _fail("cleanup has no durable Faulty selection receipt")
