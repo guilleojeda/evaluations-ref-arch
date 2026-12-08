@@ -384,7 +384,10 @@ class CatalogRecovery:
 
     def guard_opening(self) -> None:
         if self.opening is not None and self.clock() >= self.opening:
-            raise CatalogRecoveryCutoff("The scheduled opening has arrived. Use the recorded opening.", self.pending)
+            raise CatalogRecoveryCutoff(
+                "The opening is due and the catalog is unverified. Skip the live opening until readiness is confirmed.",
+                self.pending,
+            )
 
     def _remaining(self) -> float:
         if self.pending is None:

@@ -190,6 +190,18 @@ class CatalogRecoveryTest(unittest.TestCase):
             self.assertEqual(json.loads((root / "catalog-recovery.json").read_text())["status"], "cutoff")
             self.assertEqual(json.loads((root / self.hosted.STATE_FILE).read_text())["operations"], {})
 
+    def test_scheduled_opening_cutoff_marks_the_live_cue_unavailable(self) -> None:
+        clock = RecoveryClock()
+        app = RecoveryApp([])
+        with tempfile.TemporaryDirectory() as directory:
+            recovery = self.hosted.CatalogRecovery(
+                app, Path(directory), clock.now(), TimedAlarm(clock),
+                clock=clock.now, sleep=clock.sleep,
+            )
+            with self.assertRaisesRegex(self.hosted.CatalogRecoveryCutoff, "Skip the live opening"):
+                recovery.get("/api/products")
+        self.assertEqual(app.calls, [])
+
 
 class ActionTransport:
     """Controller HTTP boundary with a response lost after recording an action."""

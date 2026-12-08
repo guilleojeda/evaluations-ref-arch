@@ -1118,7 +1118,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(cue_summary(result), indent=2, sort_keys=True))
         return 0
     except hosted.CatalogRecoveryCutoff as error:
-        print(f"FALLBACK - {error}", file=sys.stderr)
+        print(f"PENDING - {error}", file=sys.stderr)
         return 2
     except (PresenterError, hosted.PreparationError, OSError, ValueError) as error:
         print(f"presenter: {error}", file=sys.stderr)
