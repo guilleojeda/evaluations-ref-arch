@@ -527,7 +527,6 @@ def _execute_prepare(args: argparse.Namespace, root: Path, session: Path) -> dic
         max_alarm_age_seconds=args.max_alarm_age,
         recovery_window_seconds=args.recovery_window,
     )
-    metadata.update(result)
     preparation = session / hosted.STATE_FILE
     if preparation.is_file():
         metadata["operations"] = _load_json(preparation, "preparation record").get("operations", {})
