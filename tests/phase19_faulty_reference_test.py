@@ -435,7 +435,7 @@ class FaultyReferenceAcceptance(unittest.TestCase):
         self.temp.cleanup()
 
     def _script_path(self) -> Path:
-        path = ROOT / "scripts" / SCRIPT
+        path = ROOT / "talk" / "scripts" / SCRIPT
         self.assertTrue(path.is_file(), f"{SCRIPT} is missing")
         return path
 
@@ -486,7 +486,7 @@ class FaultyReferenceAcceptance(unittest.TestCase):
         return result, control, adapter, controller
 
     def test_fixed_cli_entrypoint_rejects_caller_overrides_before_sdk_session(self):
-        self.assertTrue((ROOT / "scripts" / SCRIPT).is_file())
+        self.assertTrue((ROOT / "talk" / "scripts" / SCRIPT).is_file())
         for args in (["--candidate", "repaired"], ["--endpoint-name", "repaired"], ["--archive-key", "other.zip"], ["preflight", "--candidate", "repaired"]):
             with self.subTest(args=args):
                 result, control, adapter, controller = self._run_cli(args)

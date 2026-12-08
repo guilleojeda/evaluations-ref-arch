@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { prepareInventoryVersions, restoreRecognizedInventoryStaging } from '../scripts/prepare-inventory-versions.mjs';
+import { prepareInventoryVersions, restoreRecognizedInventoryStaging } from '../talk/scripts/prepare-inventory-versions.mjs';
 
 const sourceRevision = '0123456789abcdef0123456789abcdef01234567';
 const functionName = 'IncidentTriageDemoInventory';
@@ -236,7 +236,7 @@ test('reports Lambda environment decryption errors by code without exposing the 
 });
 
 test('deploy script restores recognized staging before any new CloudFormation change set and skips old stacks safely', () => {
-  const deploy = readFileSync(new URL('../scripts/deploy-app.sh', import.meta.url), 'utf8');
+  const deploy = readFileSync(new URL('../talk/scripts/deploy-app.sh', import.meta.url), 'utf8');
   const recovery = deploy.indexOf('restore_previous_inventory_staging');
   const deployedRevision = deploy.indexOf('deployed_revision=');
   const cdk = deploy.indexOf('cdk deploy');
@@ -246,7 +246,7 @@ test('deploy script restores recognized staging before any new CloudFormation ch
 });
 
 test('deploy guard permits only the exact Inventory and alarm-adapter Lambda environment decrypt contexts', () => {
-  const template = readFileSync(new URL('../infrastructure/bootstrap/github-iam.yaml', import.meta.url), 'utf8');
+  const template = readFileSync(new URL('../talk/infrastructure/bootstrap/github-iam.yaml', import.meta.url), 'utf8');
   assert.match(template, /- kms:Decrypt\s+- kms:Encrypt\s+- kms:DescribeKey\s+- s3:GetBucketLocation/);
   assert.match(template, /Sid: DenyBootstrapKeyOutsideBootstrapTemplates[\s\S]*?Resource: arn:aws:kms:us-east-1:027224425948:key\/b292b95c-709f-42c6-aa42-b934ba2c6f07[\s\S]*?kms:EncryptionContext:aws:s3:arn:/);
   assert.match(template, /Sid: DenyLambdaKeyOutsideApprovedEnvironments[\s\S]*?Resource: arn:aws:kms:us-east-1:027224425948:key\/9d894f12-dc33-4332-bb3e-df489928914b[\s\S]*?kms:EncryptionContext:aws:lambda:FunctionArn:\s+- arn:aws:lambda:us-east-1:027224425948:function:IncidentTriageDemoInventory\s+- arn:aws:lambda:us-east-1:027224425948:function:IncidentTriageDemoAlarmAdapter/);

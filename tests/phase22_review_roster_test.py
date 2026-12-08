@@ -21,17 +21,16 @@ class ReviewRosterTest(unittest.TestCase):
             }
             return subprocess.run(
                 ["jq", "-e", "--arg", "digest", "approved-digest", "--slurpfile",
-                 "pointer", str(pointer), "-f", str(ROOT / "scripts/verify-review-roster.jq")],
+                 "pointer", str(pointer), "-f", str(ROOT / "talk/scripts/verify-review-roster.jq")],
                 input=json.dumps(observed), text=True, capture_output=True, check=False,
             ).returncode
 
-    def test_stock_and_carried_suites_require_exact_cases_and_reports(self):
-        stock = ["denial", "capacity", "recovery"]
-        carried = stock + ["reviewed-live"]
-        for roster in [stock, carried]:
-            with self.subTest(roster=roster):
-                self.assertEqual(self.verify(roster, roster, list(reversed(roster))), 0)
-        self.assertNotEqual(self.verify(carried, stock, stock), 0)
-        self.assertNotEqual(self.verify(carried, carried, stock + ["denial"]), 0)
-        self.assertNotEqual(self.verify(carried, stock + ["different-case"], carried), 0)
-        self.assertNotEqual(self.verify(carried, carried, carried, manifest="other-digest"), 0)
+    def test_review_requires_the_exact_denial_and_recovery_roster(self):
+        roster = ["inventory-denial", "reviewed-live-denial", "inventory-denial-recovered"]
+        historical = ["inventory-denial", "reviewed-live-denial", "inventory-overload", "recovered-after-surge"]
+        self.assertEqual(self.verify(roster, roster, list(reversed(roster))), 0)
+        self.assertEqual(self.verify(roster, roster[:2], roster[:2]), 1)
+        self.assertEqual(self.verify(roster, historical, historical), 1)
+        self.assertEqual(self.verify(roster, roster, roster[:2] + [roster[0]]), 1)
+        self.assertEqual(self.verify(roster, roster[:2] + ["unrelated-recovery"], roster), 1)
+        self.assertEqual(self.verify(roster, roster, roster, manifest="other-digest"), 1)

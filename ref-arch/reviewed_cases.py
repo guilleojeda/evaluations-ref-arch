@@ -33,7 +33,6 @@ RESOURCES = frozenset({"gateway", "checkout", "inventory"})
 TOOLS = frozenset({"search_logs", "read_metrics", "read_configuration", "read_change_history"})
 RECOMMENDATION_ACTIONS = frozenset(
     {
-        "Increase reserved concurrency",
         "Increase memory",
         "Restore inventory access",
         "Other",
@@ -156,18 +155,6 @@ def _validate_recommendation(value: Any, index: int) -> None:
         return
     if "nonEmptyExplanation" in recommendation:
         raise ValueError(f"{label}.nonEmptyExplanation applies only to Other")
-    if action == "Increase reserved concurrency":
-        expected_unit = "executions"
-        if target not in RESOURCES - {"gateway"} or unit != expected_unit:
-            raise ValueError(f"{label} concurrency recommendation has an invalid target or unit")
-        interval = recommendation["value"]
-        if not isinstance(interval, Mapping) or set(interval) != {"greaterThan", "atMost"}:
-            raise ValueError(f"{label}.value must be an integer interval")
-        lower = _integer(interval["greaterThan"], f"{label}.value.greaterThan")
-        upper = _integer(interval["atMost"], f"{label}.value.atMost")
-        if lower < 0 or upper <= lower:
-            raise ValueError(f"{label}.value interval is not increasing")
-        return
     # Increase memory
     expected_unit = "MB"
     if target not in RESOURCES - {"gateway"} or unit != expected_unit:

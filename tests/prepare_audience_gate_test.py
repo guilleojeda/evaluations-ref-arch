@@ -12,7 +12,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "prepare_audience_gate.py"
+SCRIPT = ROOT / "talk" / "scripts" / "prepare_audience_gate.py"
 
 
 def load_script():

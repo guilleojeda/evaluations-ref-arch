@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const workflow = readFileSync(new URL('../.github/workflows/deploy.yml', import.meta.url), 'utf8');
-const githubIam = readFileSync(new URL('../infrastructure/bootstrap/github-iam.yaml', import.meta.url), 'utf8');
-const bootstrapReadme = readFileSync(new URL('../infrastructure/bootstrap/README.md', import.meta.url), 'utf8');
+const githubIam = readFileSync(new URL('../talk/infrastructure/bootstrap/github-iam.yaml', import.meta.url), 'utf8');
+const bootstrapReadme = readFileSync(new URL('../talk/infrastructure/bootstrap/README.md', import.meta.url), 'utf8');
 
 const trigger = workflow.match(/^on:\n([\s\S]*?)\n^env:/m)?.[1] ?? '';
 

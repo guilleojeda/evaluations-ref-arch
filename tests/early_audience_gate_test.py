@@ -27,7 +27,7 @@ from reviewed_cases import freeze_case  # noqa: E402
 
 
 def load_gate():
-    path = ROOT / "scripts" / "early_audience_gate.py"
+    path = ROOT / "talk" / "scripts" / "early_audience_gate.py"
     spec = importlib.util.spec_from_file_location("early_audience_gate_test_subject", path)
     if spec is None or spec.loader is None:
         raise RuntimeError("could not load early audience gate")
@@ -225,8 +225,8 @@ class EarlyAudienceGateTests(unittest.TestCase):
         self.assertIn('--scenario "$GATE_ROOT/inputs/staging/denial-case.json"', workflow)
         self.assertIn('--trace "$GATE_ROOT/inputs/staging/original-trace.json"', workflow)
         self.assertIn('--safe-output --result "$GATE_ROOT/audience-row.json"', workflow)
-        self.assertIn('INPUT_POINTER: ${{ github.workspace }}/agent/audience-input.json', workflow)
-        self.assertIn('INPUT_POINTER: ${{ github.workspace }}/agent/qualification-input.json', workflow)
+        self.assertIn('INPUT_POINTER: ${{ github.workspace }}/talk/agent/audience-input.json', workflow)
+        self.assertIn('INPUT_POINTER: ${{ github.workspace }}/talk/agent/qualification-input.json', workflow)
         self.assertIn('test -s "$INPUT_POINTER"', workflow)
         self.assertNotIn("scripts/early_audience_gate.py \\", workflow)
         self.assertNotIn("--frozen-only", workflow)

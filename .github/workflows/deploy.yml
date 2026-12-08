@@ -78,6 +78,7 @@ jobs:
       reference_setup: ${{ steps.select.outputs.reference_setup }}
       rotation_from_generation: ${{ steps.select.outputs.rotation_from_generation }}
       rotation_to_generation: ${{ steps.select.outputs.rotation_to_generation }}
+      presenter_changed: ${{ steps.select.outputs.presenter_changed }}
     steps:
       - name: Check out revisions
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -116,6 +117,7 @@ jobs:
               echo 'reference_setup=true' >> "$GITHUB_OUTPUT"
               echo 'rotation_from_generation=' >> "$GITHUB_OUTPUT"
               echo 'rotation_to_generation=' >> "$GITHUB_OUTPUT"
+              echo 'presenter_changed=false' >> "$GITHUB_OUTPUT"
               exit 0
             fi
             case "$component" in app|controller|agent) ;; *) echo "Invalid component" >&2; exit 1 ;; esac
@@ -174,6 +176,7 @@ jobs:
           echo 'reconcile_after_gate=false' >> "$GITHUB_OUTPUT"
           echo 'rotation_from_generation=' >> "$GITHUB_OUTPUT"
           echo 'rotation_to_generation=' >> "$GITHUB_OUTPUT"
+          echo 'presenter_changed=false' >> "$GITHUB_OUTPUT"
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
             base_ref='${{ github.event.pull_request.base.sha }}'
             candidate='${{ github.event.pull_request.head.sha }}'
@@ -185,13 +188,21 @@ jobs:
               base="$(git rev-list --max-parents=0 "$candidate" | tail -n 1)"
             fi
           fi
-          components="$(node scripts/affected-stacks.mjs "$base" "$candidate")"
+          components="$(node talk/scripts/affected-stacks.mjs "$base" "$candidate")"
+          presenter_changed=false
+          while IFS= read -r changed_path; do
+            case "$changed_path" in
+              talk/presenter.py|talk/hosted_aws.py|talk/hosted_prepare.py|talk/scripts/checkout-evidence.py|talk/recovery/*)
+                presenter_changed=true ;;
+            esac
+          done < <(git diff --name-only "$base" "$candidate")
+          echo "presenter_changed=$presenter_changed" >> "$GITHUB_OUTPUT"
           echo "components=$components" >> "$GITHUB_OUTPUT"
           check_components="$(node -p 'JSON.stringify(JSON.parse(process.argv[1]).filter((component) => component !== "agent"))' "$components")"
           agent_components="$(node -p 'JSON.stringify(JSON.parse(process.argv[1]).filter((component) => component === "agent"))' "$components")"
           echo "check_components=$check_components" >> "$GITHUB_OUTPUT"
           echo "agent_components=$agent_components" >> "$GITHUB_OUTPUT"
-          agent_infrastructure_only="$(node scripts/affected-stacks.mjs "$base" "$candidate" --agent-infrastructure-only)"
+          agent_infrastructure_only="$(node talk/scripts/affected-stacks.mjs "$base" "$candidate" --agent-infrastructure-only)"
           if [[ "$agent_infrastructure_only" == true && "$components" == *'"agent"'* ]]; then
             deploy_components='["agent"]'
             echo 'qualification_required=false' >> "$GITHUB_OUTPUT"
@@ -244,7 +255,7 @@ jobs:
       - name: Run app release acceptance checks
         if: matrix.component == 'app'
         run: |
-          node --test tests/phase1-deploy.test.mjs tests/phase1-checkout-handler.test.mjs tests/phase3-inventory-version-preparation.test.mjs tests/phase5-inventory-memory-preparation.test.mjs tests/phase10-app-throttle.test.mjs
+          node --test tests/phase1-deploy.test.mjs tests/phase1-checkout-handler.test.mjs tests/checkout-throttle.test.mjs tests/phase3-inventory-version-preparation.test.mjs tests/phase5-inventory-memory-preparation.test.mjs
           node --test --test-name-pattern="^app " tests/phase3-inventory-denial-infrastructure.test.mjs
           python -m unittest discover -s tests -p 'phase4_release_bindings_test.py' -k app
       - name: Run controller release acceptance checks
@@ -253,15 +264,14 @@ jobs:
           # The infrastructure suites validate table and SKU bindings from the synthesized app outputs.
           npm run check -- app
           node --test tests/phase2-controller-deploy.test.mjs tests/phase2-controller-handler.test.mjs tests/phase3-inventory-denial-controller.test.mjs tests/phase5-inventory-memory-controller.test.mjs
-          # The Phase 6 infrastructure suite also checks Phase 9 capacity baseline and IAM grants.
+          # The Phase 6 infrastructure suite checks recovery and IAM grants.
           node --test tests/phase6-controller-recovery.test.mjs tests/phase6-controller-recovery-display.test.mjs tests/phase6-controller-recovery-infrastructure.test.mjs tests/phase7-controller-request-limits.test.mjs tests/phase8-controller-reset.test.mjs tests/phase8-controller-reset-infrastructure.test.mjs
-          node --test tests/phase9-controller-capacity.test.mjs
-          node --test tests/phase10-controller-surge.test.mjs tests/phase10-controller-metrics.test.mjs tests/phase10-controller-infrastructure.test.mjs
           node --test tests/phase-riv2026-domains-bootstrap-policy.test.mjs
           node --test tests/phase11-controller-credential-rotation.test.mjs
           node --test --test-name-pattern="^controller evidence" tests/phase3-inventory-denial-infrastructure.test.mjs
           node --test tests/phase4-agent-controller.test.mjs
           node --test --test-name-pattern="^controller can read" tests/phase4-agent-infrastructure.test.mjs
+          node --test tests/portable-presenter-denial.test.mjs
           python -m unittest discover -s tests -p 'phase4_release_bindings_test.py' -k controller
       - name: Save the checked assembly for the serialized preflight
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/demo-deploy'
@@ -318,13 +328,13 @@ jobs:
       - name: Run agent runtime and release acceptance checks
         run: |
           PYTHONPATH=ref-arch uv run --project ref-arch --locked python -m unittest discover -s tests -p 'phase4_*_test.py'
-          PYTHONPATH=ref-arch uv run --project ref-arch --locked python -m unittest discover -s tests -p 'phase10_agent_capacity_evidence_test.py'
           PYTHONPATH=ref-arch uv run --project ref-arch --locked python -m unittest discover -s tests -p 'phase13_*_test.py'
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase14_*_test.py'
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase15_deterministic_checks_test.py'
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase16_*_test.py'
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'native_case_bridge_test.py'
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase17_*_test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase17_comparison_test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'captured_execution_edit_test.py'
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase18_*_test.py'
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase19_*_test.py'
           node --test --test-name-pattern="^(agent stack|adapter only)" tests/phase4-agent-infrastructure.test.mjs
@@ -332,15 +342,18 @@ jobs:
           node --test tests/phase19-agent-migration.test.mjs
           node --test tests/phase20-gate-routing.test.mjs
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase20_*_test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'reference_denial_scope_test.py'
       - name: Verify controller selection through the alarm adapter
         run: |
           npm run check -- controller
           node --test tests/phase21-*.test.mjs
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase21_*_test.py'
-      - name: Run Phase 22 stage and session acceptance checks
-        run: PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase22_*_test.py'
-      - name: Run Phase 22 publication binding checks
-        run: node --import tsx --test tests/verify-talk-publication.test.mjs
+      - name: Run package and roster acceptance checks
+        run: |
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase22_package_execution_test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase22_review_roster_test.py'
+      - name: Run publication binding checks
+        run: npx --no-install tsx --test tests/verify-talk-publication.test.mjs
       - name: Run the locked native ARM64 smoke command
         run: uv run --project ref-arch --locked python ref-arch/native_smoke.py .artifacts/agent/runtime.zip .artifacts/agent/alarm-adapter.zip
       - name: Save the checked agent assembly for the serialized preflight
@@ -364,11 +377,51 @@ jobs:
           retention-days: 14
           compression-level: 0
 
+  presenter-check:
+    name: Check portable presenter
+    needs: route
+    if: >-
+      needs.route.outputs.presenter_changed == 'true' &&
+      (github.event_name == 'pull_request' ||
+      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/demo-deploy')))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Set up uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: '0.13.6'
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          uv sync --project ref-arch --locked
+      - name: Build the moved controller boundary
+        run: npm run check -- controller
+      - name: Run portable presenter checks without cloud credentials
+        run: |
+          node --test tests/portable-presenter-layout.test.mjs tests/portable-presenter-denial.test.mjs
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'portable_presenter_*test.py'
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python tests/talk_recovery_assets_test.py
+
   deploy:
     name: Deploy ${{ matrix.component }}
-    needs: [route, check, check-agent, audience-case-gate]
+    needs: [route, check, check-agent, audience-case-gate, presenter-check]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' &&
+      (needs.route.outputs.presenter_changed != 'true' || needs.presenter-check.result == 'success') &&
       (needs.route.outputs.qualification_required != 'true' || needs.audience-case-gate.result == 'success') &&
       ((needs.route.outputs.deploy_components == '["agent"]' && needs.check-agent.result == 'success') ||
       (needs.route.outputs.deploy_components != '["agent"]' && needs.check.result == 'success')) &&
@@ -416,7 +469,7 @@ jobs:
           EXPECTED_BUCKET: ${{ env.PHASE0_ASSET_BUCKET }}
         run: |
           set -euo pipefail
-          node scripts/phase0-agent-asset.mjs .artifacts/agent/cdk .artifacts/agent/runtime.zip "$EXPECTED_BUCKET" > "$RUNNER_TEMP/phase0-agent-asset.json"
+          node talk/scripts/phase0-agent-asset.mjs .artifacts/agent/cdk .artifacts/agent/runtime.zip "$EXPECTED_BUCKET" > "$RUNNER_TEMP/phase0-agent-asset.json"
           cat "$RUNNER_TEMP/phase0-agent-asset.json"
           echo "bucket=$(jq -r .bucketName "$RUNNER_TEMP/phase0-agent-asset.json")" >> "$GITHUB_OUTPUT"
           echo "key=$(jq -r .objectKey "$RUNNER_TEMP/phase0-agent-asset.json")" >> "$GITHUB_OUTPUT"
@@ -583,7 +636,7 @@ jobs:
           APP_ROTATION_FROM_GENERATION: ${{ needs.route.outputs.rotation_from_generation }}
           APP_ROTATION_TO_GENERATION: ${{ needs.route.outputs.rotation_to_generation }}
           PUSH_BASE: ${{ github.event.before }}
-        run: bash scripts/deploy-app.sh
+        run: bash talk/scripts/deploy-app.sh
 
       - name: Deploy the checked controller assembly
         if: matrix.component == 'controller'
@@ -595,7 +648,7 @@ jobs:
           CONTROLLER_AGENT_ENDPOINT_ARN: ${{ vars.CONTROLLER_AGENT_ENDPOINT_ARN }}
           CONTROLLER_AGENT_ALARM_ADAPTER_ARN: ${{ vars.CONTROLLER_AGENT_ALARM_ADAPTER_ARN }}
           PUSH_BASE: ${{ github.event.before }}
-        run: bash scripts/deploy-controller.sh
+        run: bash talk/scripts/deploy-controller.sh
 
       - name: Set up Python for native agent finalization
         if: matrix.component == 'agent'
@@ -615,22 +668,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          fixed_bucket="$(jq -er '.artifact.bucket' scripts/faulty-reference.json)"
-          fixed_key="$(jq -er '.artifact.key' scripts/faulty-reference.json)"
-          fixed_revision="$(jq -er '.sourceRevision' scripts/faulty-reference.json)"
-          fixed_digest="$(jq -er '.artifact.sha256' scripts/faulty-reference.json)"
+          fixed_bucket="$(jq -er '.artifact.bucket' talk/scripts/faulty-reference.json)"
+          fixed_key="$(jq -er '.artifact.key' talk/scripts/faulty-reference.json)"
+          fixed_revision="$(jq -er '.sourceRevision' talk/scripts/faulty-reference.json)"
+          fixed_digest="$(jq -er '.artifact.sha256' talk/scripts/faulty-reference.json)"
           PHASE20_AGENT_INFRASTRUCTURE_ONLY=true \
           PHASE20_FIXED_BOOTSTRAP=true \
           PHASE20_FIXED_RUNTIME_BUCKET="$fixed_bucket" \
           PHASE20_FIXED_RUNTIME_KEY="$fixed_key" \
           PHASE20_FIXED_RUNTIME_REVISION="$fixed_revision" \
           PHASE20_FIXED_RUNTIME_SHA256="$fixed_digest" \
-            bash scripts/deploy-agent.sh
+            bash talk/scripts/deploy-agent.sh
       - name: Deploy and finalize the checked agent assembly
         if: matrix.component == 'agent' && needs.route.outputs.operation != 'reference-setup'
         env:
           PHASE20_AGENT_INFRASTRUCTURE_ONLY: ${{ needs.route.outputs.agent_infrastructure_only }}
-        run: bash scripts/deploy-agent.sh
+        run: bash talk/scripts/deploy-agent.sh
       - name: Set up the fixed faulty reference
         if: matrix.component == 'agent' && needs.route.outputs.operation == 'reference-setup' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/demo-deploy'
         shell: bash
@@ -694,17 +747,17 @@ jobs:
             esac
 
             reference_preflight="$RUNNER_TEMP/agent-reference-preflight.json"
-            uv run --offline --project ref-arch --locked python scripts/setup-faulty-reference.py preflight > "$reference_preflight"
+            uv run --offline --project ref-arch --locked python talk/scripts/setup-faulty-reference.py preflight > "$reference_preflight"
             cat "$reference_preflight"
             jq -e '.status == "ready" or .status == "partial" or .status == "already_detached"' "$reference_preflight" >/dev/null
 
             plan="$RUNNER_TEMP/agent-reference-cutover.json"
             preflight="$RUNNER_TEMP/agent-reference-cutover-preflight.json"
-            uv run --offline --project ref-arch --locked python scripts/retire-agent-endpoint.py prepare --plan "$plan" > "$preflight"
+            uv run --offline --project ref-arch --locked python talk/scripts/retire-agent-endpoint.py prepare --plan "$plan" > "$preflight"
             cat "$preflight"
             case "$(jq -er .status "$preflight")" in
               prepared)
-                uv run --offline --project ref-arch --locked python scripts/retire-agent-endpoint.py execute --plan "$plan"
+                uv run --offline --project ref-arch --locked python talk/scripts/retire-agent-endpoint.py execute --plan "$plan"
                 ;;
               already_detached)
                 echo "Agent endpoint ownership was already detached; no migration change set was executed."
@@ -714,7 +767,7 @@ jobs:
                 exit 1
                 ;;
             esac
-            uv run --offline --project ref-arch --locked python scripts/setup-faulty-reference.py
+            uv run --offline --project ref-arch --locked python talk/scripts/setup-faulty-reference.py
           )
 
   evaluate-agent:
@@ -827,12 +880,15 @@ jobs:
         shell: bash
         env:
           INPUT_BUCKET: ${{ env.PHASE20_EVIDENCE_BUCKET }}
-          INPUT_POINTER: ${{ github.workspace }}/agent/qualification-input.json
+          INPUT_POINTER: ${{ github.workspace }}/talk/agent/qualification-input.json
         run: |
           set -euo pipefail
           input_root="$RUNNER_TEMP/phase20-inputs"
           mkdir -p "$input_root"
-          test -s "$INPUT_POINTER"
+          test -s "$INPUT_POINTER" || {
+            echo "Missing reviewed qualification suite input: $INPUT_POINTER" >&2
+            exit 1
+          }
           pointer_bucket="$(jq -er '.bucket' "$INPUT_POINTER")"
           [[ "$pointer_bucket" == "$INPUT_BUCKET" ]] || { echo "qualification pointer bucket is outside the fixed evidence bucket" >&2; exit 1; }
           INPUT_KEY="$(jq -er '.s3Key' "$INPUT_POINTER")"
@@ -950,7 +1006,7 @@ jobs:
           # The evaluation role has no stack/Lambda/Runtime mutation or
           # discovery authority; the protected publisher performs authoritative
           # native readbacks before serving writes.
-          jq -e '.runtimeConfiguration and .adapter and .controller' scripts/faulty-reference.json >/dev/null
+          jq -e '.runtimeConfiguration and .adapter and .controller' talk/scripts/faulty-reference.json >/dev/null
           jq --arg bucket "$INPUT_BUCKET" --arg key "$artifact_key" --arg version "$artifact_version" \
              --arg runtime_name "$runtime_name" --arg resource_scope_json "$resource_scope_json" \
              --arg revision "$GITHUB_SHA" --arg digest "$ARTIFACT_SHA256" \
@@ -962,13 +1018,13 @@ jobs:
              .environmentVariables.AGENT_ENDPOINT_NAME = "repaired" |
              .environmentVariables.AGENT_SOURCE_REVISION = $revision |
              .environmentVariables.AGENT_ARTIFACT_SHA256 = $digest' \
-            <(jq '.runtimeConfiguration' scripts/faulty-reference.json) > "$stage_root/runtime-configuration.json"
+            <(jq '.runtimeConfiguration' talk/scripts/faulty-reference.json) > "$stage_root/runtime-configuration.json"
           configuration_sha256="$(sha256sum "$stage_root/runtime-configuration.json" | awk '{print $1}')"
           configuration_key="$stage_prefix/runtime-configuration.json"
           configuration_version="$(put_immutable "$configuration_key" "$stage_root/runtime-configuration.json")"
 
-          jq '.adapter | {functionArn,codeSha256,tracingMode}' scripts/faulty-reference.json > "$stage_root/adapter.json"
-          jq '.controller | .pk="AGENT_PUBLICATION#repaired"' scripts/faulty-reference.json > "$stage_root/controller.json"
+          jq '.adapter | {functionArn,codeSha256,tracingMode}' talk/scripts/faulty-reference.json > "$stage_root/adapter.json"
+          jq '.controller | .pk="AGENT_PUBLICATION#repaired"' talk/scripts/faulty-reference.json > "$stage_root/controller.json"
 
           artifact_spec="$(jq -cn --arg bucket "$INPUT_BUCKET" --arg key "$artifact_key" --arg version "$artifact_version" --arg digest "$ARTIFACT_SHA256" '{bucket:$bucket,key:$key,sha256:$digest} | if $version == "" then . else .versionId=$version end')"
           source_spec="$(jq -cn --arg bucket "$INPUT_BUCKET" --arg key "$source_key" --arg version "$source_version" --arg digest "$prompt_sha256" '{bucket:$bucket,key:$key,sha256:$digest} | if $version == "" then . else .versionId=$version end')"
@@ -1102,8 +1158,8 @@ jobs:
           manifest_sha256="$(jq -er '.reviewManifestSha256' "$QUALIFICATION_PATH")"
           review_path="$RUNNER_TEMP/phase20-private-review.json"
           aws s3api get-object --bucket "$review_bucket" --key "$review_key" "$review_path" >/dev/null
-          jq -e --arg digest "$manifest_sha256" --slurpfile pointer agent/qualification-input.json \
-            -f scripts/verify-review-roster.jq "$review_path" >/dev/null
+          jq -e --arg digest "$manifest_sha256" --slurpfile pointer talk/agent/qualification-input.json \
+            -f talk/scripts/verify-review-roster.jq "$review_path" >/dev/null
       - name: Publish only the safe qualification handoff
         id: receipt
         if: >-
@@ -1237,12 +1293,15 @@ jobs:
         shell: bash
         env:
           INPUT_BUCKET: ${{ env.PHASE20_EVIDENCE_BUCKET }}
-          INPUT_POINTER: ${{ github.workspace }}/agent/audience-input.json
+          INPUT_POINTER: ${{ github.workspace }}/talk/agent/audience-input.json
         run: |
           set -euo pipefail
           input_root="$RUNNER_TEMP/phase20-audience-inputs"
           mkdir -p "$input_root"
-          test -s "$INPUT_POINTER"
+          test -s "$INPUT_POINTER" || {
+            echo "Missing reviewed audience input: $INPUT_POINTER" >&2
+            exit 1
+          }
           pointer_bucket="$(jq -er '.bucket' "$INPUT_POINTER")"
           [[ "$pointer_bucket" == "$INPUT_BUCKET" ]] || {
             echo 'audience input pointer bucket is outside the fixed evidence bucket' >&2
@@ -1259,7 +1318,7 @@ jobs:
           aws s3api get-object --bucket "$INPUT_BUCKET" --key "$input_key" --checksum-mode ENABLED "$archive" >/dev/null
           printf '%s  %s\n' "$input_sha256" "$archive" | sha256sum -c -
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked \
-            python scripts/prepare_audience_gate.py verify \
+          python talk/scripts/prepare_audience_gate.py verify \
             --archive "$archive" --pointer "$INPUT_POINTER" > "$input_root/verification.json"
           jq -e --arg scenario "$scenario_sha256" --arg trace "$trace_sha256" \
             '.scenarioSha256 == $scenario and .traceSha256 == $trace' "$input_root/verification.json" >/dev/null
@@ -1315,7 +1374,7 @@ jobs:
         shell: bash
         env:
           GATE_ROOT: ${{ runner.temp }}/phase20-audience-gate
-          INPUT_POINTER: ${{ github.workspace }}/agent/audience-input.json
+          INPUT_POINTER: ${{ github.workspace }}/talk/agent/audience-input.json
         run: |
           set -euo pipefail
           result="$GATE_ROOT/audience-row.json"
@@ -1712,4 +1771,4 @@ jobs:
       - name: Reconcile stack and adapter without a Runtime asset upload
         env:
           PHASE20_AGENT_INFRASTRUCTURE_ONLY: 'true'
-        run: bash scripts/deploy-agent.sh
+        run: bash talk/scripts/deploy-agent.sh

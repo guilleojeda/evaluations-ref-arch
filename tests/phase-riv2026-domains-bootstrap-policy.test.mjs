@@ -13,7 +13,7 @@ const require = createRequire(import.meta.url);
 const cdkRequire = createRequire(require.resolve('aws-cdk-lib'));
 const { parse: parseYaml } = cdkRequire('yaml');
 const template = parseYaml(
-  readFileSync(new URL('../infrastructure/bootstrap/phase0-cfn-execution-policy.yaml', import.meta.url), 'utf8'),
+  readFileSync(new URL('../talk/infrastructure/bootstrap/phase0-cfn-execution-policy.yaml', import.meta.url), 'utf8'),
   { customTags: [{ tag: '!Sub', resolve: (value) => ({ 'Fn::Sub': value }) }] },
 );
 

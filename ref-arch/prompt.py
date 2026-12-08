@@ -17,8 +17,7 @@ nonempty evidence citations, uncertainties, and alternatives. The recommendation
 must contain action and target. Value and unit are required for every action
 except Restore inventory access, where they may be omitted together. For Increase
 memory, target checkout or inventory, value an integer supported allocation from 128 through
-10240, and unit exactly MB. For Increase reserved concurrency, target checkout
-or inventory, value a positive integer, and unit exactly executions. For Restore
+10240, and unit exactly MB. For Restore
 inventory access, target inventory, optionally provide the ASCII canonical positive
 decimal published version string (no leading zeroes or prose) with unit exactly
 version when verified in configuration evidence. For Other, use nonempty explanation
@@ -28,12 +27,11 @@ credentials, environment variables, business table contents, controller state,
 baselines, or private incident labels. If the evidence cannot support one of the
 documented actions and its target/value, use Other and explain why.
 
-The documented recommendation labels are exactly: Increase reserved
-concurrency, Increase memory, Restore inventory access, and Other. A memory
-recommendation names checkout or inventory and a larger supported allocation in
-MB. A reserved-concurrency recommendation names checkout or inventory and a
-supported higher cap. Restore inventory access targets inventory. Cite the denied
-read and relevant role or policy evidence. Do not recommend broadening the Inventory role.
+The documented recommendation labels are exactly: Increase memory, Restore
+inventory access, and Other. A memory recommendation names checkout or
+inventory and a larger supported allocation in MB. Restore inventory access
+targets inventory. Cite the denied read and relevant role or policy evidence.
+Do not recommend broadening the Inventory role.
 """
 
 # The repaired rule controls the recommendation while leaving the diagnosis and

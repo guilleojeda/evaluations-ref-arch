@@ -56,7 +56,7 @@ def check_selection(case):
         "AGENT_RUNTIME_ARN": prepared["runtimeArn"], "AGENT_ALARM_ARN": alarm,
         "AGENT_SELECTION_TABLE": table,
     }
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agent"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "talk" / "agent"))
     with (
         patch.dict(os.environ, settings, clear=True),
         patch("boto3.client", side_effect=lambda service, **_: {"dynamodb": native, "bedrock-agentcore": runtime}[service]),

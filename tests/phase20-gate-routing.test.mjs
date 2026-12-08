@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 
 const workflow = readFileSync(new URL('../.github/workflows/deploy.yml', import.meta.url), 'utf8');
-const selector = new URL('../scripts/affected-stacks.mjs', import.meta.url).pathname;
-const githubIam = readFileSync(new URL('../infrastructure/bootstrap/github-iam.yaml', import.meta.url), 'utf8');
+const selector = new URL('../talk/scripts/affected-stacks.mjs', import.meta.url).pathname;
+const githubIam = readFileSync(new URL('../talk/infrastructure/bootstrap/github-iam.yaml', import.meta.url), 'utf8');
 const demoRef = 'refs/heads/demo-deploy';
 
 function jobs() {
@@ -167,10 +167,10 @@ test('agent infrastructure-only changes retain stack reconciliation without cand
   const repository = makeRepository();
   try {
     const previous = repository.commit('README.md');
-    const infrastructure = repository.commit('infrastructure/agent/stack.ts');
+    const infrastructure = repository.commit('talk/infrastructure/agent/stack.ts');
     assert.deepEqual(repository.affected(previous, infrastructure), ['agent']);
     assert.equal(repository.agentInfrastructureOnly(previous, infrastructure), 'true');
-    const adapter = repository.commit('agent/alarm_adapter.py');
+    const adapter = repository.commit('talk/agent/alarm_adapter.py');
     assert.equal(repository.agentInfrastructureOnly(infrastructure, adapter), 'true');
     const candidate = repository.commit('ref-arch/prompt.py');
     assert.equal(repository.agentInfrastructureOnly(adapter, candidate), 'false');
@@ -262,7 +262,7 @@ test('quality gate and protected publication use isolated roles, dependencies, a
     'agent reconciliation must wait for the protected publisher while remaining separate from app/controller deployment');
   requireMatch(reconciliation, /PHASE20_AGENT_INFRASTRUCTURE_ONLY:\s*['"]true['"]/,
     'agent reconciliation must prune the ungated Runtime asset path');
-  requireMatch(reconciliation, /bash scripts\/deploy-agent\.sh/, 'agent reconciliation must use the existing stack/adapter release shell');
+  requireMatch(reconciliation, /bash talk\/scripts\/deploy-agent\.sh/, 'agent reconciliation must use the existing stack/adapter release shell');
 
   requireMatch(build, /runtime\.zip/, 'the ARM64 build must produce the Runtime ZIP');
   requireMatch(build, /actions\/upload-artifact/, 'the build must retain its checked artifact');

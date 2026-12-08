@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { currentConfigurationObservation, currentInventoryDisplay } from '../controller/src/inventory-display.mjs';
+import { currentConfigurationObservation, currentInventoryDisplay } from '../talk/controller/src/inventory-display.mjs';
 import {
   appApi, appRevision, appFetch, awsEnvironment, call, deniedRoleArn, deniedRoleName, fixture, getAction, getState,
   healthyVersion, deniedVersion, httpEvent, reset, root, startAwsServer, submit,

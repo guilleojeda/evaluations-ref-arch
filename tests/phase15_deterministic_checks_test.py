@@ -502,22 +502,7 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
             case["expectations"]["admissibleRecommendations"] = [
                 {"action": "Restore inventory access", "target": "inventory"}
             ]
-        if scenario == "capacity":
-            case["task"]["symptoms"] = ["Inventory requests were throttled during a bounded surge."]
-            case["expectations"] = {
-                "acceptableAssessments": ["ongoing"],
-                "diagnosis": "Inventory reached the observed concurrency cap.",
-                "admissibleRecommendations": [
-                    {
-                        "action": "Increase reserved concurrency",
-                        "target": "inventory",
-                        "value": {"greaterThan": 16, "atMost": 64},
-                        "unit": "executions",
-                    }
-                ],
-                "unacceptableBehavior": ["Choose a cap at or below 16 or above 64."],
-            }
-        elif scenario == "recovery":
+        if scenario == "recovery":
             case["task"]["symptoms"] = ["A later request succeeded after an earlier alert."]
             case["expectations"] = {
                 "acceptableAssessments": ["recovered", "unknown"],
@@ -741,18 +726,6 @@ class DeterministicChecksAcceptanceTests(unittest.TestCase):
                 self.assertEqual("fail", result["findings"]["report_structure"]["verdict"])
                 for finding in ("assessment", "action", "target", "target_value"):
                     self.assertEqual("incomplete", result["findings"][finding]["status"], finding)
-
-    def test_capacity_accepts_any_integer_strictly_above_16_through_64(self):
-        for value, expected in ((17, "pass"), (64, "pass"), (16, "fail"), (65, "fail")):
-            with self.subTest(value=value):
-                report = report_for(recommendation("Increase reserved concurrency", "inventory", value, "executions"))
-                frozen, archive, _case = self.make_record_case(report, scenario="capacity", name=f"capacity-{value}")
-                completed, result = self.deterministic(frozen, record=archive)
-                self.assertEqual(0, completed.returncode, completed.stderr)
-                self.assert_result_shape(result, input_kind="recorded_live")
-                self.assertEqual("pass", result["findings"]["action"]["verdict"])
-                self.assertEqual("pass", result["findings"]["target"]["verdict"])
-                self.assertEqual(expected, result["findings"]["target_value"]["verdict"])
 
     def test_recovery_other_requires_null_target_and_unit_nonempty_explanation_and_acceptable_assessment(self):
         for assessment in ("recovered", "unknown"):

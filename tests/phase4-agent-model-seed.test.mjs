@@ -9,7 +9,7 @@ import {
   ACTIVE_AGENT_MODEL_ID,
   HISTORICAL_AGENT_MODEL_ID,
   preserveAgentModelSeed,
-} from "../scripts/preserve-agent-model-seed.mjs";
+} from "../talk/scripts/preserve-agent-model-seed.mjs";
 
 function template(model) {
   return {
@@ -65,7 +65,7 @@ test("unsupported or nonliteral model seeds are rejected", () => {
 });
 
 test("deployment shell invokes preservation only in existing infrastructure-only mode", () => {
-  const deploy = readFileSync(new URL("../scripts/deploy-agent.sh", import.meta.url), "utf8");
+  const deploy = readFileSync(new URL("../talk/scripts/deploy-agent.sh", import.meta.url), "utf8");
   assert.match(deploy, /infrastructure_only" == true && "\$fresh_stack" == false/);
   assert.match(deploy, /get-template --stack-name "\$stack" --template-stage Original/);
   assert.match(deploy, /preserve-agent-model-seed\.mjs/);
@@ -79,7 +79,7 @@ test("CLI preserves a live template's model seed without changing named publishe
     const candidatePath = join(directory, "candidate.json");
     writeFileSync(previousPath, JSON.stringify(template(HISTORICAL_AGENT_MODEL_ID)));
     writeFileSync(candidatePath, JSON.stringify(template(ACTIVE_AGENT_MODEL_ID)));
-    const helper = fileURLToPath(new URL("../scripts/preserve-agent-model-seed.mjs", import.meta.url));
+  const helper = fileURLToPath(new URL("../talk/scripts/preserve-agent-model-seed.mjs", import.meta.url));
     const result = spawnSync(process.execPath, [helper, previousPath, candidatePath], { encoding: "utf8" });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const preserved = JSON.parse(result.stdout);

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Talk recovery - offline exhibit</title>
+  <style>
+    :root { color-scheme: dark; --bg: #07111f; --panel: #0e1b2d; --line: #2b4868; --text: #eef5ff; --muted: #b0c1d7; --accent: #63dec4; --blue: #a7caff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: linear-gradient(145deg, var(--bg), #0d1b2d); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { max-width: 1100px; margin: auto; padding: 40px 24px 64px; }
+    h1 { margin: 0 0 8px; font-size: clamp(2rem, 5vw, 3.5rem); letter-spacing: -.04em; }
+    h2 { margin-top: 34px; }
+    p, li { color: var(--muted); max-width: 850px; }
+    .banner, article { border: 1px solid var(--line); border-radius: 12px; background: linear-gradient(150deg, var(--panel), #0a1728); padding: 18px; margin-top: 16px; }
+    .banner { border-color: #367866; background: #0c2b2b; color: #d9fff6; }
+    .label { color: var(--accent); font-size: .76rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    code, pre { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    pre { overflow: auto; white-space: pre-wrap; border: 1px solid #213b59; border-radius: 8px; background: #071321; padding: 14px; color: #d7e6f8; }
+    img { display: block; max-width: 100%; border: 1px solid #263d57; border-radius: 8px; margin-top: 12px; }
+    figcaption { color: var(--muted); font-size: .85rem; margin-top: 6px; }
+    a { color: var(--blue); }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="label">Recorded offline exhibit</p>
+    <h1>Talk recovery</h1>
+    <p>This page is a self-contained fallback for a live presenter. It works
+      without a deck, editor integration, credentials, or network. Every item
+      below is labeled as recorded or a presenter rule.</p>
+    <div class="banner"><strong>Continuity rule:</strong> hold the last
+      meaningful confirmed screen. Never relabel recorded material as live,
+      retry a failed checkout to create a receipt, or turn an advisory result
+      into a release decision.</div>
+
+    <h2>Opening fallback</h2>
+    <article>
+      <p class="label">Recorded result</p>
+      <h3>The memory change did not repair the denied read</h3>
+      <p>The earlier opening showed a checkout failure while Inventory access
+        remained denied. The structured recommendation, configuration evidence,
+        request result, and trace were shown as separate evidence. No additional
+        checkout is implied by this card.</p>
+      <pre>OPENING CHECKOUT - RECORDED SECOND-RUN EVIDENCE
+The faulty report's memory action was applied; the served denied Inventory remained denied.
+The single held-tab checkout returned HTTP 502 / INVENTORY_LOOKUP_FAILED.
+Strong business reads: orders 16 -> 16; stock 984 -> 984; no receipt was added.
+The controller's cached stock display was stale. The failed POST was not retried.</pre>
+      <p>Say: “This is recorded evidence from the prepared rehearsal. The live
+        request is unavailable, so I will not claim a fresh result.”</p>
+    </article>
+
+    <article>
+      <p class="label">Recorded result</p>
+      <h3>Matched report and trace explain the denial</h3>
+      <pre>REPORT AND TRACE - RECORDED SECOND-RUN EVIDENCE
+The matched alarm transitioned to ALARM before the investigation completed.
+The faulty report recommended Increase memory for Inventory to 512 MB.
+The returned configuration showed the denied role at 256 MB and an explicit
+managed-policy Deny on dynamodb:GetItem.
+The targeted log response showed AccessDenied / GetItem for the Inventory lookup.</pre>
+      <p>Keep the report, configuration, log, and request cards separate. A
+        matching trace is evidence of this recorded run only.</p>
+    </article>
+
+    <h2>Original-trace score and same-input comparison</h2>
+    <article>
+      <p class="label">Recorded result</p>
+      <h3>Formal action fails while the diagnosis is grounded</h3>
+      <pre>ORIGINAL TRACE - RECORDED FIXED-CASE SCORE
+Expected structured action: Restore inventory access.
+Actual structured action: Increase memory - inventory - 512 MB.
+Exact action: FAIL.
+Native AgentCore Builtin.Correctness: Incorrect 0.0.
+Recorded reason: the diagnosis identified the explicit IAM deny, but the formal
+recommendation would not repair the denied read.</pre>
+      <p>This is a score of an already generated report. It is not a fresh model
+        run and it is not release qualification.</p>
+    </article>
+
+    <article>
+      <p class="label">Recorded comparison</p>
+      <h3>One fixed input pair, faulty and repaired prompt executions</h3>
+      <pre>RECORDED STRANDS COMPARISON
+Shared input: one frozen denial case and its matching captured evidence.
+Model: US Claude Opus 5.5 for both executions.
+Faulty prompt: Increase memory for Inventory to 512 MB. Action check FAIL.
+Repaired prompt: Restore Inventory access. Action check PASS.</pre>
+      <p>These rows came from the earlier Strands action evaluator, which
+        also checked the named version. The current native example compares
+        the action and target. Show the recorded rows if the live comparison
+        is unavailable.</p>
+    </article>
+
+    <h2>Fast gate fallback</h2>
+    <article>
+      <p class="label">Recorded result</p>
+      <h3>The required exact-action check rejected the memory recommendation</h3>
+      <p>The expected action was restoring Inventory access. The actual action
+        was increasing memory. The required gate failed, so downstream
+        qualification and publication were skipped for that run.</p>
+      <p>The historical row displayed version 167 beside the expected restore
+        action and 512 MB beside the actual memory action. The current
+        action-only projection accepts a restore with version 167, another
+        version, or no version; the version does not change the action verdict.</p>
+      <figure>
+        <img src="github-actions-run-384.jpg" alt="Recorded Actions screen showing an exact recommendation failure">
+        <figcaption>Historical Actions capture, retained for offline use. It is
+          not evidence about the current checkout or a current workflow run.</figcaption>
+      </figure>
+    </article>
+
+    <h2>Repaired incident and recovery receipt</h2>
+    <article>
+      <p class="label">Recorded result</p>
+      <h3>The repaired endpoint recommends the access remedy</h3>
+      <pre>REPAIRED REPORT - RECORDED SECOND-RUN EVIDENCE
+The fresh repaired investigation completed and recommended Restore inventory access.
+Its optional version identified the healthy same-memory release.
+This is a new incident and report, not a relabel of the opening fault.</pre>
+      <p>Show this only as a recorded result when the current endpoint or report
+        is unavailable. A version in the historical report does not change the
+        action-only expectation.</p>
+    </article>
+
+    <article>
+      <p class="label">Recorded result</p>
+      <h3>The recovery checkout is a separate settled receipt</h3>
+      <pre>RECOVERY RECEIPT - RECORDED SECOND-RUN EVIDENCE
+After Recover, a new checkout returned HTTP 201.
+The order was saved, quantity 1, total $12.99.
+The receipt is distinct from the earlier denied checkout; the failed POST was not retried.
+Final readback: alarm OK - traffic stopped - unresolved checkouts 0.</pre>
+      <p>Keep a recovery receipt separate from the failed request identity. A
+        later stock-refresh or browser display error does not undo a saved order.
+        The current session must use its own request ID and readback.</p>
+    </article>
+
+    <h2>Recovery handoff</h2>
+    <article>
+      <p class="label">Presenter rule</p>
+      <pre>1. Keep the last confirmed screen visible.
+2. Say whether each shown item is live, recorded, pending, or a presenter rule.
+3. Preserve the original action/request ID when a response is lost.
+4. Resume by identity; never issue a duplicate mutation to demonstrate recovery.
+5. Use the normal cleanup command before starting another session.</pre>
+    </article>
+
+    <p><a href="README.md">Asset and verification notes</a></p>
+  </main>
+</body>
+</html>

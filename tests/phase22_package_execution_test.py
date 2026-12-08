@@ -276,6 +276,7 @@ class PackageExecutionIsolationTests(unittest.TestCase):
             self.assertIn("frozen case is not valid UTF-8 JSON", str(failure.exception))
             self.assertNotIn("positional", str(failure.exception))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "parent-watchdog process proof is Linux-only")
     def test_worker_thread_parent_termination_does_not_orphan_child(self):
         runner_source = b'''import json, os, signal, sys, threading, time\nfrom pathlib import Path\ndef _package_child_main():\n    request = json.loads(Path(sys.argv[1]).read_bytes())\n    def watch_parent():\n        with os.fdopen(request["parentWatchdogFd"], "rb") as pipe:\n            if pipe.read(1) == b"":\n                os.kill(os.getpid(), signal.SIGINT)\n    threading.Thread(target=watch_parent, daemon=True).start()\n    (Path(request["staging"]) / "child.pid").write_text(str(os.getpid()))\n    while True:\n        time.sleep(1)\nif __name__ == "__main__":\n    _package_child_main()\n'''
         wrapper = r'''
