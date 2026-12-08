@@ -22,9 +22,10 @@ tracked code or runbooks.
 The callable `prepare_assets(root, destination, client)` in
 `verify_assets.py` is the setup boundary. Pass the tracked `talk/recovery`
 directory, a private session `recovery/` directory, and an already configured
-object client exposing versioned `get_object`. It verifies the archive
-VersionId, archive digest, source index digest, and the PNG selected by the
-reviewed alt text before writing exactly:
+object client exposing versioned `get_object`. It requests only the bounded
+compressed source-index range recorded in the manifest, verifies the exact
+`ContentRange`, source VersionId, compressed digest, decompressed index digest,
+and the PNG selected by the reviewed alt text before writing exactly:
 
 - `opening-report.png` - the private recorded opening capture;
 - `github-actions-run-384.jpg` - the tracked public-safe gate capture; and
@@ -33,4 +34,6 @@ reviewed alt text before writing exactly:
 
 If all three files are already present and verified for the same source
 VersionId, the callable returns `cached` without calling the client. A wrong
-version, altered capture, partial cache, or external resource fails closed.
+version, wrong range, altered capture, partial cache, external resource, or
+full-archive/deck download fails closed. The whole ZIP remains available only
+to the offline maintainer verifier and test fixture.

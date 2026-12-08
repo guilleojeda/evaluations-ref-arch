@@ -20,8 +20,9 @@ uv run --project ref-arch --locked python -m talk.recovery.verify_assets
 
 Live preparation calls `talk.recovery.verify_assets.prepare_assets` with the
 approved versioned object client and writes the verified private exhibit under
-`$session/recovery/`. It reuses a complete verified cache; do not download the
-archive, deck, code, or raw trace manually.
+`$session/recovery/`. It reads only the manifest-bound compressed index range,
+then decompresses and verifies the selected PNG. It reuses a complete verified
+cache; do not download the full archive, deck, code, or raw trace manually.
 
 Use your signed-in AWS profile or ordinary AWS credential chain for the live
 commands. The command checks the talk account and reads the presenter

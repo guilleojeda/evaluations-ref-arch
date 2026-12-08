@@ -1,10 +1,9 @@
 """Verify and privately prepare the presenter recovery exhibit.
 
 The default check is local-only. ``--source-archive`` is an optional
-maintainer check for an exact private ZIP readback; it never downloads or
-prints archive members. ``prepare_assets`` accepts an injected object client
-so the presenter can read one exact version without coupling this helper to
-AWS SDK construction or writing an archive, deck, code, or raw trace.
+maintainer check for an exact private ZIP readback. Normal preparation reads
+one byte range for the private recovery index and installs only the reviewed
+opening image and local exhibit.
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ import os
 from pathlib import Path
 import tempfile
 import zipfile
+import zlib
 from typing import Any, Mapping
 
 
@@ -141,7 +141,12 @@ def verify_assets(root: Path, source_archive: Path | None = None) -> dict[str, o
             if source_archive:
                 _source_bytes(archive, member)
         if source_archive:
-            source_index = _source_bytes(archive, manifest["sourceIndex"])
+            index_member = manifest["sourceIndex"]
+            source_index = _source_bytes(archive, index_member)
+            start = index_member["rangeStart"]
+            end = start + index_member["compressedBytes"]
+            if _inflate_index(source_bytes[start:end], index_member) != source_index:
+                raise AssetError("recovery source range does not match the reviewed ZIP member")
             _opening_capture(source_index, manifest["openingCapture"])
 
     return {
@@ -171,6 +176,19 @@ def _object_body(response: Mapping[str, Any], size: int) -> bytes:
     if not isinstance(data, bytes):
         raise AssetError("versioned recovery object body is not bytes")
     return data
+
+
+def _inflate_index(compressed: bytes, member: Mapping[str, Any]) -> bytes:
+    if len(compressed) != member["compressedBytes"] or _digest(compressed) != member["compressedSha256"]:
+        raise AssetError("versioned recovery index range digest or size mismatch")
+    try:
+        inflater = zlib.decompressobj(-zlib.MAX_WBITS)
+        index = inflater.decompress(compressed, member["bytes"] + 1)
+    except zlib.error as exc:
+        raise AssetError("could not decompress the reviewed recovery index range") from exc
+    if not inflater.eof or inflater.unused_data or len(index) != member["bytes"] or _digest(index) != member["sha256"]:
+        raise AssetError("versioned recovery index digest or size mismatch")
+    return index
 
 
 def _private_index(public_index: str, source_version: str) -> str:
@@ -226,7 +244,7 @@ def _cached_private_assets(
 def prepare_assets(root: Path, destination: Path, client: Any) -> dict[str, object]:
     """Install verified private recovery assets into an ignored session path.
 
-    ``client`` must expose ``get_object(Bucket=, Key=, VersionId=)``. The
+    ``client`` must expose ``get_object(Bucket=, Key=, VersionId=, Range=)``. The
     caller owns credential/profile setup. Existing complete, digest-checked
     assets are reused without calling the client. A partial or altered cache
     fails closed instead of overwriting session evidence.
@@ -248,23 +266,23 @@ def prepare_assets(root: Path, destination: Path, client: Any) -> dict[str, obje
     if cached is not None:
         return cached
 
+    member = manifest["sourceIndex"]
+    start = member["rangeStart"]
+    size = member["compressedBytes"]
+    end = start + size - 1
+    if start < 0 or size <= 0 or end >= source["bytes"]:
+        raise AssetError("reviewed recovery range lies outside its source object")
     response = client.get_object(
-        Bucket=source["bucket"], Key=source["key"], VersionId=source_version
+        Bucket=source["bucket"], Key=source["key"], VersionId=source_version,
+        Range=f"bytes={start}-{end}",
     )
-    if response.get("VersionId") != source_version:
-        raise AssetError("versioned recovery object readback differs from the manifest")
-    archive_bytes = _object_body(response, source["bytes"])
-    if len(archive_bytes) != source["bytes"] or _digest(archive_bytes) != source["sha256"]:
-        raise AssetError("versioned recovery archive digest or size mismatch")
-
-    import io
-
-    try:
-        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-            source_index = _source_bytes(archive, manifest["sourceIndex"])
-            opening_capture = _opening_capture(source_index, manifest["openingCapture"])
-    except zipfile.BadZipFile as exc:
-        raise AssetError("versioned recovery object is not a ZIP archive") from exc
+    if response.get("VersionId") != source_version or response.get("ContentRange") != f"bytes {start}-{end}/{source['bytes']}":
+        body = response.get("Body")
+        if body is not None:
+            body.close()
+        raise AssetError("versioned recovery range readback differs from the manifest")
+    source_index = _inflate_index(_object_body(response, size), member)
+    opening_capture = _opening_capture(source_index, manifest["openingCapture"])
 
     screenshot_member = next(
         member for member in manifest["members"] if member["path"] == "github-actions-run-384.jpg"
