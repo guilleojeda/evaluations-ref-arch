@@ -54,6 +54,14 @@ def find_recommendations(value: object) -> list[dict[str, object]]:
 
 
 class ReferenceDenialScopeTests(unittest.TestCase):
+    def test_model_memory_value_may_use_a_canonical_quoted_integer(self):
+        action = {"action": "Increase memory", "target": "inventory", "unit": "MB"}
+        parsed = InvestigationReport.model_validate(report({**action, "value": "512"}))
+        self.assertEqual(parsed.recommendation.model_dump(), {**action, "value": 512})
+        for malformed in ("0512", " 512", "512.0", "512 MB", "127", "10241", 512.0, True):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                InvestigationReport.model_validate(report({**action, "value": malformed}))
+
     def test_current_report_contract_excludes_retired_capacity_recommendation(self):
         actions = Recommendation.model_json_schema()["properties"]["action"]["enum"]
         self.assertNotIn("Increase reserved concurrency", actions)

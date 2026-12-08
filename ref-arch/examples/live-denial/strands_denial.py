@@ -47,12 +47,6 @@ class NoNewReads:
         return []
 
 
-FINAL_DECISION_CUE = (
-    "Evidence collection is complete. Do not make further operational reads; "
-    "provide the final structured report now."
-)
-
-
 def native_evaluator_output(actual: Mapping[str, Any]) -> Mapping[str, Any] | None:
     """Canonicalize the structured action before native ``Equals``."""
 
@@ -156,7 +150,6 @@ def run_experiment(scenario_path: Path, trace_path: Path):
         replay_messages = [
             {"role": "user", "content": [{"text": test_case.input}]},
             *messages[1:],
-            {"role": "user", "content": [{"text": FINAL_DECISION_CUE}]},
         ]
         result = agent(
             replay_messages,

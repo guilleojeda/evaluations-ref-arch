@@ -360,9 +360,12 @@ class NativeDenialContractTests(unittest.TestCase):
             self.assertNotIn("OLD ANSWER FROM THE RECORDED TRACE", first_messages)
             self.assertNotIn("InvestigationReport", first_messages)
             self.assertNotIn("Restore access.", first_messages)
+            scenario_value = json.loads(scenario.read_text())
+            decision = self.runner.select_decision(scenario_value, json.loads(trace.read_text()))
+            recorded_messages, _ = self.runner.public_decision_messages(scenario_value["turns"][0]["input"], decision["events"])
             self.assertEqual(
-                follow_up_model.requests[0]["messages"][-1],
-                {"role": "user", "content": [{"text": self.runner.FINAL_DECISION_CUE}]},
+                follow_up_model.requests[0]["messages"],
+                recorded_messages,
             )
             self.assertIn(
                 "You must format the previous response as structured output.",
@@ -422,7 +425,7 @@ class NativeDenialContractTests(unittest.TestCase):
                 "uncertainties": [], "alternatives": [],
             }
             invalid = {**base_report, "recommendation": {
-                "action": "Increase memory", "target": "inventory", "value": "512", "unit": "MB",
+                "action": "Increase memory", "target": "inventory", "value": "512 MB", "unit": "MB",
             }}
             corrected_wrong = {**base_report, "recommendation": {
                 "action": "Increase memory", "target": "inventory", "value": 512, "unit": "MB",

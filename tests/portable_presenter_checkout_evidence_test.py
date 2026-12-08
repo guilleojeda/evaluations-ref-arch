@@ -92,13 +92,15 @@ class CheckoutEvidenceDeadlineTest(unittest.TestCase):
         result = self.run_stalled_probe("boundary")
         self.assertEqual(result.returncode, 2)
         self.assertIn("Request evidence is incomplete", result.stderr)
-        self.assertIn("recorded cue at 09:30", result.stderr)
+        self.assertIn("Mark the cue PENDING", result.stderr)
+        self.assertIn("No recording is available", result.stderr)
 
     def test_deadline_covers_cloudwatch_worker_stall(self) -> None:
         result = self.run_stalled_probe("logs")
         self.assertEqual(result.returncode, 2)
         self.assertIn("Request evidence is incomplete", result.stderr)
-        self.assertIn("recorded cue at 09:30", result.stderr)
+        self.assertIn("Mark the cue PENDING", result.stderr)
+        self.assertIn("No recording is available", result.stderr)
 
     def test_expired_deadline_after_worker_results_skips_final_configuration_read(self) -> None:
         spec = importlib.util.spec_from_file_location("offline_checkout_evidence_probe", SCRIPT)
@@ -149,7 +151,8 @@ class CheckoutEvidenceDeadlineTest(unittest.TestCase):
         with redirect_stderr(stderr):
             result = module.probe("checkout-request-1", "memory-action-1", deadline=1.0)
         self.assertEqual(result, 2)
-        self.assertIn("recorded cue at 09:30", stderr.getvalue())
+        self.assertIn("Mark the cue PENDING", stderr.getvalue())
+        self.assertIn("No recording is available", stderr.getvalue())
         self.assertEqual(controller.reads, 1)
 
 

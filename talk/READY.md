@@ -19,14 +19,15 @@ uv run --project ref-arch --locked python -m talk.recovery.verify_assets
 ```
 
 Live preparation calls `talk.recovery.verify_assets.prepare_assets` with the
-approved versioned object client and writes the verified private exhibit under
-`$session/recovery/`. It reads only the manifest-bound compressed index range,
+approved versioned object client and writes the verified private recovery files
+under `$session/recovery/`. It reads only the manifest-bound compressed index range,
 then decompresses and verifies the selected PNG. It reuses a complete verified
 cache; do not download the full archive, deck, code, or raw trace manually.
 
 Use your signed-in AWS profile or ordinary AWS credential chain for the live
 commands. The command checks the talk account and reads the presenter
-credentials into memory. The offline exhibits work without AWS. Keep the
+credentials into memory. The written recovery reference works without AWS,
+but it is not live evidence and there is no recording fallback. Keep the
 session under the ignored `.work/` directory or in your own private directory.
 
 Before Reset, pause other checkout writers and close any storefront tab with
@@ -42,7 +43,8 @@ uv run --project ref-arch --locked python talk/presenter.py \
 
 Note the revision, session path, source and prompt hash, and both endpoint
 versions. Wait until setup is usable. A pending action or missing evidence
-means use the named recovery or offline exhibit.
+means stop at the named recovery boundary; do not claim success from the
+written recovery reference.
 
 Use the same session path if the terminal closes or a response is lost:
 
@@ -77,7 +79,7 @@ Open these tracked files in the editor of your choice:
   `ref-arch/examples/inventory-denial/decision-trace.json` - the matching
   public input pair;
 - `.github/workflows/deploy.yml` - the real fast gate command;
-- `talk/quick-notes.md` - the cue sheet and labeled fallback choices.
+- `talk/quick-notes.md` - the cue sheet and evidence labels.
 
 Preparation copies the reviewed faulty rule into the tracked reference prompt
 only when the session has no prompt edit. A resume preserves an in-progress
@@ -90,26 +92,30 @@ The held storefront tab is used for one quantity-one checkout only after the
 faulty report and the 512 MB memory cue. Bind the result to its request ID and
 use `talk/scripts/checkout-evidence.py --request-id ID --memory-action ID` for
 the bounded readback. If the command or live service misses its cutoff (the
-09:30 cue), stop live mutations and use the clearly labeled recorded opening
-in `talk/recovery/index.html`.
+09:30 cue), stop live mutations, preserve the original request ID, and mark
+the cue `PENDING`. Move to material that can be shown independently. Return to
+the live cue after confirming the expected state.
 
 ## If a live cue is unavailable
 
-Keep the last meaningful confirmed screen. Say what is live and what is
-recorded. The offline exhibit is self-contained and works from an empty
-directory with the network disabled:
+Keep the last meaningful confirmed screen and say which live evidence is
+missing. The recovery page is a written operator reference, not a recording
+or a substitute for restoring live parity. It works from an empty directory
+with the network disabled:
 
 ```sh
 uv run --project ref-arch --locked python -m http.server 8765 --directory talk/recovery
 # open http://127.0.0.1:8765/index.html
 ```
 
-It contains only reviewed, public-safe excerpts and the historical Actions
-failure capture. It contains no raw trace, private case, credential, deck, or
-editor integration. Never turn a recorded score into a live claim, retry a
-failed checkout merely to create a receipt, or present a waiting state as
-evidence. The fallback protocol is defined in
-[cleanup.md](cleanup.md#fallback-and-interruption).
+It contains the written recovery protocol and the actual historical Actions
+failure screenshot from run #384. It contains no current report, request,
+trace, raw trace, private case, credential, deck, or editor integration.
+Never turn a historical screenshot or archived still image into a live claim,
+retry a failed checkout merely to create a receipt, or present a waiting
+state as evidence. On an incomplete cue, stop and restore live parity. The
+interruption protocol is defined in
+[cleanup.md](cleanup.md#live-interruption-and-incomplete-cues).
 
 ## Finish or hand off
 

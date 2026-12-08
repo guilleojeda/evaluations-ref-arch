@@ -13,7 +13,7 @@
       "resource": "inventory",
       "windowStart": "2026-11-26T11:00:00.000Z",
       "windowEnd": "2026-11-26T11:05:00.000Z",
-      "observedAt": "2026-11-26T11:02:14.000Z",
+      "observedAt": "2026-11-26T11:04:57.000Z",
       "finding": "The Inventory GetItem returned ACCESS_DENIED on function version 74 and led to an HTTP 502."
     },
     {
@@ -21,7 +21,7 @@
       "resource": "inventory",
       "windowStart": "2026-11-26T11:00:00.000Z",
       "windowEnd": "2026-11-26T11:05:00.000Z",
-      "observedAt": "2026-11-26T11:03:00.000Z",
+      "observedAt": "2026-11-26T11:04:59.000Z",
       "finding": "The live alias points to version 74 with denied read access. Version 75 uses the healthy role at the same 256 MB."
     }
   ],

@@ -77,7 +77,23 @@ def verify_version_independent_restore(cwd: Path) -> None:
         raise AssertionError("\n\n".join(failures))
 
 
+def verify_replay_evidence() -> None:
+    """The fresh decision and saved reports use the same observations."""
+
+    trace = json.loads((EXAMPLE / "decision-trace.json").read_text(encoding="utf-8"))
+    evidence = json.loads((EXAMPLE / "evidence.json").read_text(encoding="utf-8"))["sources"]
+    results = [
+        block["toolResult"]["content"][0]["json"]
+        for event in trace[0]["events"]
+        if event["name"] == "gen_ai.tool.message"
+        for block in json.loads(event["attributes"]["content"])
+    ]
+    if results != [evidence["logs"], evidence["configuration"]]:
+        raise AssertionError("public decision trace differs from the reviewed evidence")
+
+
 def main():
+    verify_replay_evidence()
     with TemporaryDirectory(prefix="public-example-cwd-") as unrelated:
         unrelated_cwd = Path(unrelated)
         # Resolve the case and imports from the checkout, not from ``cwd``.

@@ -14,7 +14,7 @@
   },
   "turns": [
     {
-      "input": "Investigate the synthetic PublicInventoryDenied alarm.\nState: ALARM\nStarted: 2026-11-26T11:05:00Z\nAffected service: inventory\nCheckout returned HTTP 502 after an Inventory read failed.",
+      "input": "Investigate the PublicInventoryDenied alarm as of 2026-11-26T11:05:00Z.\nState: ALARM\nStarted: 2026-11-26T11:05:00Z\nAffected service: inventory\nCheckout returned HTTP 502 after an Inventory read failed.",
       "expected_response": "The reviewed diagnosis is an Inventory access denial. Restore Inventory access using a healthy same-memory release; the version is optional in the action contract."
     }
   ]

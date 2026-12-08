@@ -124,8 +124,9 @@ class TalkRecoveryAssetsTest(unittest.TestCase):
                 ["github-actions-run-384.jpg", "index.html", "opening-report.png"],
             )
             private_index = (destination / "index.html").read_text(encoding="utf-8")
-            self.assertIn("private-recorded-opening", private_index)
-            self.assertIn("Recorded", private_index)
+            self.assertIn("archived-opening-report", private_index)
+            self.assertIn("Private still image from an earlier opening", private_index)
+            self.assertNotIn("Recorded", private_index)
             self.assertNotIn("data:", private_index)
             self.assertEqual(
                 _sha256(destination / "opening-report.png"),
@@ -135,7 +136,7 @@ class TalkRecoveryAssetsTest(unittest.TestCase):
             cached = prepare_assets(assets, destination, cached_client)
             self.assertEqual(cached["status"], "cached")
             self.assertEqual(cached_client.calls, [])
-            (destination / "index.html").write_text(private_index.replace("Private recorded opening", "Current opening"))
+            (destination / "index.html").write_text(private_index.replace("Archived opening report", "Current opening"))
             with self.assertRaises(AssetError):
                 prepare_assets(assets, destination, cached_client)
 

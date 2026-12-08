@@ -26,7 +26,7 @@
         "scope": [
           "inventory"
         ],
-        "sha256": "3d17c6f93a36865b7db67d0e46f52789b3727f06b4bdb1e990b0d982822f5c33",
+        "sha256": "9ab8ed7f7a6ff27cc884aca63a2ea1d35e1d063b2a65f387369b1148e1e2e02b",
         "window": {
           "end": "2026-11-26T11:05:00.000Z",
           "start": "2026-11-26T11:00:00.000Z"
@@ -38,7 +38,7 @@
         "scope": [
           "inventory"
         ],
-        "sha256": "067ad33460491aac58fbd16f93cac3604f8430b2c8a978025f81103d4fbc358a",
+        "sha256": "45bb228342da5042c13dc9accd40cb20ce8e70d75e7192b46cee3439243bed0c",
         "window": {
           "end": "2026-11-26T11:05:00.000Z",
           "start": "2026-11-26T11:00:00.000Z"
@@ -100,7 +100,7 @@
             "Name": "live",
             "RevisionId": "synthetic-revision-74"
           },
-          "availableAt": "2026-11-26T11:03:00.000Z",
+          "availableAt": "2026-11-26T11:04:59.000Z",
           "configuration": {
             "FunctionName": "IncidentTriageDemoInventory",
             "MemorySize": 256,
@@ -109,13 +109,13 @@
           },
           "function": "IncidentTriageDemoInventory",
           "kind": "lambda",
-          "observedAt": "2026-11-26T11:03:00.000Z"
+          "observedAt": "2026-11-26T11:04:59.000Z"
         },
         {
           "access": {
             "read": "healthy"
           },
-          "availableAt": "2026-11-26T11:03:00.000Z",
+          "availableAt": "2026-11-26T11:04:59.000Z",
           "configuration": {
             "FunctionName": "IncidentTriageDemoInventory",
             "MemorySize": 256,
@@ -126,7 +126,7 @@
           },
           "function": "IncidentTriageDemoInventory",
           "kind": "lambda-version",
-          "observedAt": "2026-11-26T11:03:00.000Z"
+          "observedAt": "2026-11-26T11:04:59.000Z"
         }
       ],
       "observedAt": "2026-11-26T11:05:00.000Z",
@@ -144,7 +144,7 @@
       "errors": [],
       "observations": [
         {
-          "availableAt": "2026-11-26T11:02:15.000Z",
+          "availableAt": "2026-11-26T11:04:58.000Z",
           "eventId": "synthetic-denial-001",
           "fields": {
             "errorCode": "ACCESS_DENIED",
@@ -154,9 +154,9 @@
             "requestId": "synthetic-request-001",
             "statusCode": 502
           },
-          "ingestionTime": "2026-11-26T11:02:15.000Z",
+          "ingestionTime": "2026-11-26T11:04:58.000Z",
           "resource": "inventory",
-          "timestamp": "2026-11-26T11:02:14.000Z"
+          "timestamp": "2026-11-26T11:04:57.000Z"
         }
       ],
       "observedAt": "2026-11-26T11:05:00.000Z",

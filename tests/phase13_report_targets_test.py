@@ -81,7 +81,7 @@ class CanonicalReportTargetsTests(unittest.TestCase):
 
     def test_increases_require_integer_allocations_and_the_exact_unit(self):
         invalid_updates = (
-            (MEMORY, ({"value": "512"}, {"value": 512.0}, {"value": 127}, {"value": 10241},
+            (MEMORY, ({"value": "512 MB"}, {"value": 512.0}, {"value": 127}, {"value": 10241},
                       {"unit": "mb"}, {"unit": None}, {"target": None})),
         )
         with isolated_runtime(AgentScript(), FakeAWSBoundary()) as (module, _):

@@ -192,20 +192,18 @@ def _inflate_index(compressed: bytes, member: Mapping[str, Any]) -> bytes:
 
 
 def _private_index(public_index: str, source_version: str) -> str:
-    marker = '<section id="private-recorded-opening">'
+    marker = '<section id="archived-opening-report">'
     if marker in public_index:
         return public_index
     insert = (
-        '\n    <section id="private-recorded-opening">\n'
-        '      <h2>Private recorded opening</h2>\n'
-        '      <div class="banner"><strong>Recorded:</strong> exact opening report capture\n'
-        '        from the verified presenter archive. This image is not a live result.</div>\n'
+        '\n    <section id="archived-opening-report">\n'
+        '      <h2>Archived opening report</h2>\n'
         '      <figure>\n'
-        '        <img src="opening-report.png" alt="Recorded opening report capture: compact 512 MB readback">\n'
-        '        <figcaption>Recorded opening report capture. The live request and its\n'
-        '          readback remain separate session evidence.</figcaption>\n'
+        '        <img src="opening-report.png" alt="Archived still image of the 512 MB opening report">\n'
+        '        <figcaption>Private still image from an earlier opening. Show a current\n'
+        '          request and readback to demonstrate the live cue.</figcaption>\n'
         '      </figure>\n'
-        f'      <p class="label">Recorded source version: {source_version}</p>\n'
+        f'      <p class="label">Source object version {source_version}</p>\n'
         '    </section>\n'
     )
     if "</main>" not in public_index:
