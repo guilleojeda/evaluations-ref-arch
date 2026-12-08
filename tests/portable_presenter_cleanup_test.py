@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import datetime as dt
+import json
+import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -118,6 +121,8 @@ class CleanupController:
         action_id = path.rsplit("/", 1)[-1]
         self.puts.append((action_id, dict(body)))
         action = {"id": action_id, "kind": body["kind"], "status": "completed"}
+        if body["kind"] == "recover":
+            action["finishedAt"] = dt.datetime.now(dt.timezone.utc).isoformat()
         if body["kind"] == "select_agent":
             action["agentSelection"] = {"candidateId": "faulty", "endpointName": "faulty"}
         self.actions[action_id] = action
@@ -126,49 +131,62 @@ class CleanupController:
 
 class CleanupFlowTest(unittest.TestCase):
     def _run_cleanup(self, controller: CleanupController, native_values: list[dict[str, Any]]) -> dict[str, Any]:
-        session = ROOT / ".work" / "test-presenter-cleanup"
-        args = presenter.parser().parse_args(["cleanup", "--session", str(session)])
-        app = object()
-        state = {
-            "schema": presenter.SESSION_SCHEMA,
-            "sessionPath": str(session.resolve()),
-            "checkoutPath": str(ROOT),
-            "checkoutRevision": presenter.checkout_revision(ROOT),
-            "operations": {"selectFaulty": {"actionId": SELECTION_ID, "body": {"kind": "select_agent", "candidateId": "faulty"}, "putCount": 1}},
-        }
-        native_iter = iter(native_values)
+        with tempfile.TemporaryDirectory(prefix="presenter-cleanup ") as directory:
+            session = Path(directory) / "session"
+            args = presenter.parser().parse_args(["cleanup", "--session", str(session)])
+            app = object()
+            state = {
+                "schema": presenter.SESSION_SCHEMA,
+                "sessionPath": str(session.resolve()),
+                "checkoutPath": str(ROOT),
+                "checkoutRevision": presenter.checkout_revision(ROOT),
+                "operations": {"selectFaulty": {"actionId": SELECTION_ID, "body": {"kind": "select_agent", "candidateId": "faulty"}, "putCount": 1}},
+            }
+            native_iter = iter(native_values)
 
-        def reader(**_: Any) -> Mapping[str, Any]:
-            return next(native_iter)
+            def reader(**_: Any) -> Mapping[str, Any]:
+                return next(native_iter)
 
-        inputs = {
-            "account": ACCOUNT, "region": REGION,
-            "publications": {
-                "faulty": {"candidateId": "faulty", "endpointName": "faulty", "status": "reference", "runtimeVersion": "42"},
-                "repaired": {"candidateId": "repaired", "endpointName": "repaired", "status": "published", "runtimeVersion": "51"},
-            },
-            "controllerTransport": controller, "appTransport": app,
-            "native": native_values[0], "nativeReader": reader,
-            "alarmReader": lambda *_args, **_kwargs: {"StateValue": "OK"},
-        }
-        state["publications"] = inputs["publications"]
-        observation = {
-            "raw": {
+            def alarm_reader(*_args: Any, **_kwargs: Any) -> Mapping[str, Any]:
+                now = dt.datetime.now(dt.timezone.utc)
+                bucket = now.replace(second=0, microsecond=0)
+                return {
+                    "StateValue": "OK",
+                    "StateTransitionedTimestamp": now.isoformat(),
+                    "StateReasonData": json.dumps({
+                        "period": 60,
+                        "evaluatedDatapoints": [{"timestamp": bucket.isoformat(), "value": 0}],
+                    }),
+                }
+
+            inputs = {
+                "account": ACCOUNT, "region": REGION,
+                "publications": {
+                    "faulty": {"candidateId": "faulty", "endpointName": "faulty", "status": "reference", "runtimeVersion": "42"},
+                    "repaired": {"candidateId": "repaired", "endpointName": "repaired", "status": "published", "runtimeVersion": "51"},
+                },
+                "controllerTransport": controller, "appTransport": app,
+                "native": native_values[0], "nativeReader": reader,
+                "alarmReader": alarm_reader,
+            }
+            state["publications"] = inputs["publications"]
+            observation = {
+                "raw": {
+                    "state": {"runId": "run-1", "resetRequired": False, "unresolved": []},
+                    "alarmBody": {"selectedAgent": {"candidateId": "faulty"}},
+                    "products": {"products": [{"sku": "demo-widget", "availableQuantity": 998, "productVersion": "p"}]},
+                },
                 "state": {"runId": "run-1", "resetRequired": False, "unresolved": []},
-                "alarmBody": {"selectedAgent": {"candidateId": "faulty"}},
                 "products": {"products": [{"sku": "demo-widget", "availableQuantity": 998, "productVersion": "p"}]},
-            },
-            "state": {"runId": "run-1", "resetRequired": False, "unresolved": []},
-            "products": {"products": [{"sku": "demo-widget", "availableQuantity": 998, "productVersion": "p"}]},
-        }
-        with patch.object(presenter, "_load_session", return_value=state), \
-             patch.object(presenter, "resolve_hosted_inputs", return_value=inputs), \
-             patch.object(presenter, "build_transports", return_value=(controller, app)), \
-             patch.object(presenter.hosted, "collect_observation", return_value=observation), \
-             patch.object(presenter.hosted, "validate_settled_business"), \
-             patch.object(presenter.hosted, "validate_selection"), \
-             patch.object(presenter, "_restore_session_prompt", return_value={"status": "preserved"}):
-            return presenter._cleanup(args, ROOT, session)
+            }
+            with patch.object(presenter, "_load_session", return_value=state), \
+                 patch.object(presenter, "resolve_hosted_inputs", return_value=inputs), \
+                 patch.object(presenter, "build_transports", return_value=(controller, app)), \
+                 patch.object(presenter.hosted, "collect_observation", return_value=observation), \
+                 patch.object(presenter.hosted, "validate_settled_business"), \
+                 patch.object(presenter.hosted, "validate_selection"), \
+                 patch.object(presenter, "_restore_session_prompt", return_value={"status": "preserved"}):
+                return presenter._cleanup(args, ROOT, session)
 
     def test_cleanup_stops_exact_active_traffic_without_reset_or_checkout(self) -> None:
         controller = CleanupController(traffic_id=TRAFFIC_ID)
@@ -187,6 +205,70 @@ class CleanupFlowTest(unittest.TestCase):
         )
         self.assertEqual(result["status"], "cleaned")
         self.assertEqual([body["kind"] for _, body in controller.puts], ["recover"])
+
+
+class CleanupAlarmSettlementTest(unittest.TestCase):
+    @staticmethod
+    def _alarm(*, transition: dt.datetime, bucket: dt.datetime) -> dict[str, Any]:
+        return {
+            "StateValue": "OK",
+            "StateTransitionedTimestamp": transition.isoformat(),
+            "StateReasonData": json.dumps({
+                "period": 60,
+                "evaluatedDatapoints": [{"timestamp": bucket.isoformat(), "value": 0}],
+            }),
+        }
+
+    def test_stale_old_ok_cannot_pass_and_cutoff_survives_restart(self) -> None:
+        hosted = presenter.hosted
+        now = dt.datetime.now(dt.timezone.utc)
+        boundary = (now - dt.timedelta(minutes=3)).replace(second=0, microsecond=0)
+        journal = {
+            "recoverActionId": SELECTION_ID,
+            "eligibleAfter": boundary.isoformat(),
+            "status": "pending",
+            "deadlineAt": (now - dt.timedelta(seconds=1)).isoformat(),
+        }
+        stale = self._alarm(
+            transition=boundary - dt.timedelta(minutes=1),
+            bucket=boundary - dt.timedelta(minutes=1),
+        )
+        with tempfile.TemporaryDirectory(prefix="cleanup alarm ") as directory:
+            path = Path(directory) / "cleanup-alarm.json"
+            hosted.write_private(path, journal)
+            with self.assertRaises(hosted.CatalogRecoveryCutoff):
+                hosted.settle_cleanup_alarm(Path(directory), None, object(), lambda _timeout: stale, 30)
+            first = hosted.load_json(path, "cleanup alarm journal")
+            with self.assertRaises(hosted.CatalogRecoveryCutoff):
+                hosted.settle_cleanup_alarm(Path(directory), None, object(), lambda _timeout: stale, 30)
+            second = hosted.load_json(path, "cleanup alarm journal")
+            self.assertEqual(first["eligibleAfter"], journal["eligibleAfter"])
+            self.assertEqual(first["deadlineAt"], journal["deadlineAt"])
+            self.assertEqual(second["eligibleAfter"], first["eligibleAfter"])
+            self.assertEqual(second["deadlineAt"], first["deadlineAt"])
+
+    def test_future_healthy_point_after_recover_boundary_passes(self) -> None:
+        hosted = presenter.hosted
+        now = dt.datetime.now(dt.timezone.utc)
+        boundary = (now - dt.timedelta(minutes=2)).replace(second=0, microsecond=0)
+        bucket = now.replace(second=0, microsecond=0)
+        alarm = self._alarm(transition=now, bucket=bucket)
+        journal = {
+            "recoverActionId": SELECTION_ID,
+            "eligibleAfter": boundary.isoformat(),
+            "status": "pending",
+            "deadlineAt": (now + dt.timedelta(seconds=30)).isoformat(),
+        }
+        with tempfile.TemporaryDirectory(prefix="cleanup alarm ") as directory:
+            path = Path(directory) / "cleanup-alarm.json"
+            hosted.write_private(path, journal)
+            result = hosted.settle_cleanup_alarm(
+                Path(directory), None, object(), lambda _timeout: alarm, 30
+            )
+            self.assertEqual(result["StateValue"], "OK")
+            saved = hosted.load_json(path, "cleanup alarm journal")
+            self.assertEqual(saved["status"], "verified")
+            self.assertEqual(saved["evaluatedBucket"], bucket.isoformat())
 
 
 if __name__ == "__main__":
