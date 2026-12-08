@@ -82,9 +82,11 @@ Use the reference commands from the same checkout and explicit pair:
 
 ```sh
 checkout="$PWD"
-cd "$session"
-uv run --project "$checkout/ref-arch" --locked python \
-  "$checkout/ref-arch/examples/live-denial/score_denial.py"
+(
+  cd "$session"
+  uv run --project "$checkout/ref-arch" --locked python \
+    "$checkout/ref-arch/examples/live-denial/score_denial.py"
+)
 
 uv run --project "$checkout/ref-arch" --locked python \
   "$checkout/ref-arch/examples/live-denial/strands_denial.py" \

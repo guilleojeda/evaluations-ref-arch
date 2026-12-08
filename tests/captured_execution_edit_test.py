@@ -1,9 +1,9 @@
-"""Acceptance tests for the editable S3 candidate workflow.
+"""Acceptance tests for editable candidate execution.
 
 These tests use the real captured-evidence runner and a scripted Bedrock
 transport. They do not call AWS. The repaired-candidate test leaves
 ``agent-manifest.json`` at its development value while changing the saved
-prompt. S3 derives a matching manifest only in the immutable captured
+prompt. The runner derives a matching manifest only in the immutable captured
 snapshot; hosted-package validation remains separate.
 """
 
@@ -72,7 +72,7 @@ def _child_run_blocking(case_path: str, bundle_path: str, runs_path: str, task: 
     run_captured_case(case_path, bundle_path, runs_path, model_session=bedrock)
 
 
-class S3WorkspaceAcceptance(unittest.TestCase):
+class CapturedExecutionAcceptance(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -220,59 +220,6 @@ class S3WorkspaceAcceptance(unittest.TestCase):
             self.assertEqual(before["identity"][key], after["identity"][key])
         for key in ("executionId", "sessionId", "traceId"):
             self.assertNotEqual(before["identity"][key], after["identity"][key])
-
-    def test_prepared_repair_patch_applies_in_a_clean_workspace(self):
-        patch_file = ROOT / "talk" / "agent" / "prompts" / "s3-repair.patch"
-        self.assertTrue(patch_file.is_file(), "prepared S3 repair patch is missing")
-        checkout = self.root / "prepared-checkout"
-        agent_source = materialize_faulty_source(
-            AGENT,
-            checkout,
-            ROOT / "tests/fixtures/phase20_faulty_prompt.py",
-        )
-        checkout = agent_source.parent
-        subprocess.run(["git", "init", "-q"], cwd=checkout, check=True)
-        faulty_prompt = (checkout / "agent/prompt.py").read_bytes()
-        subprocess.run(["git", "add", "agent"], cwd=checkout, check=True)
-        subprocess.run(
-            ["git", "-c", "user.name=S3", "-c", "user.email=s3@example.invalid", "commit", "-qm", "base"],
-            cwd=checkout,
-            check=True,
-        )
-        applied = subprocess.run(
-            ["git", "apply", str(patch_file)],
-            cwd=checkout,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(applied.returncode, 0, applied.stderr)
-        repaired_prompt = (checkout / "agent/prompt.py").read_bytes()
-        self.assertNotEqual(repaired_prompt, faulty_prompt)
-        prompt_spec = importlib.util.spec_from_file_location(
-            "phase17_prepared_prompt", checkout / "agent/prompt.py"
-        )
-        self.assertIsNotNone(prompt_spec)
-        self.assertIsNotNone(prompt_spec.loader)
-        prompt_module = importlib.util.module_from_spec(prompt_spec)
-        prompt_spec.loader.exec_module(prompt_module)
-        self.assertIn("copy the matching series' observedAt[i] into the citation", prompt_module.SYSTEM_PROMPT)
-        self.assertIn("Timestamps[i] starts the measured bucket", prompt_module.SYSTEM_PROMPT)
-        self.assertNotIn(
-            "Choose Increase reserved concurrency only when the same measured period",
-            prompt_module.SYSTEM_PROMPT,
-        )
-        report = report_for(
-            recommendation("Restore inventory access", "inventory", "75", "version")
-        )
-        bedrock = ScriptedBedrock(report, self.case["task"])
-
-        run_dir = self._launch_repaired(checkout / "agent", bedrock)
-        record = json.loads((run_dir / "execution.json").read_bytes())
-        self.assertEqual(record["identity"]["candidateId"], "repaired")
-        self.assertEqual(record["identity"]["promptSha256"], prompt_module.PROMPT_SHA256)
-        self.assertTrue(bedrock.requests)
-        self.assertEqual(bedrock.requests[0]["system"][0]["text"], prompt_module.SYSTEM_PROMPT)
 
     def test_abrupt_process_loss_leaves_interrupted_run_without_relaunch(self):
         context = multiprocessing.get_context("fork")

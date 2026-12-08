@@ -17,6 +17,26 @@
       "classification": "reviewed-public-safe-screen-capture"
     }
   ],
+  "sourceIndex": {
+    "archivePrefix": "docs",
+    "archiveMember": "talk-recovery/index.html",
+    "sha256": "b5ddac1c82369523f3c05197ba2245de3d94084f067741bb66a558b1fcd5d66a",
+    "bytes": 343113,
+    "classification": "private-source-index-read-only"
+  },
+  "openingCapture": {
+    "selectorAlt": "Actual opening report capture: compact 512 MB readback",
+    "path": "opening-report.png",
+    "sha256": "885b73421895c4bb77b4e9d7e28b28983f295477dfdeb107be5cc42a53f8c0cf",
+    "bytes": 89510,
+    "classification": "private-reviewed-recorded-capture"
+  },
+  "privateInstall": {
+    "index": "index.html",
+    "openingCapture": "opening-report.png",
+    "publicCapture": "github-actions-run-384.jpg",
+    "recordedQualifier": "Recorded"
+  },
   "policy": {
     "rawPrivateEvidenceTracked": false,
     "deckTracked": false,

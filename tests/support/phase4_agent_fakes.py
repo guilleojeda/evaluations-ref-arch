@@ -19,7 +19,9 @@ from botocore.exceptions import ClientError, ReadTimeoutError
 
 
 REFERENCE_DIR = Path(__file__).resolve().parents[2] / "ref-arch"
-ADAPTER_DIR = Path(__file__).resolve().parents[2] / "agent"
+# The Lambda adapter moved with the talk checkout; keep the offline fakes
+# importing the same physical source that the package check builds.
+ADAPTER_DIR = Path(__file__).resolve().parents[2] / "talk" / "agent"
 RUN_TABLE = "phase4-agent-runs"
 SOURCE_BUCKET = "phase4-agent-evidence"
 SOURCE_PREFIX = "agent-source/"
@@ -586,7 +588,7 @@ def isolated_runtime(
     real_strands: bool = False,
 ) -> Iterator[tuple[Any, FakeAWSBoundary]]:
     # The maintained Runtime lives in ref-arch/, while the Lambda adapter is
-    # intentionally retained at agent/alarm_adapter.py for the talk stack.
+    # physically retained at talk/agent/alarm_adapter.py for the talk stack.
     for directory in (ADAPTER_DIR, REFERENCE_DIR):
         if str(directory) not in sys.path:
             sys.path.insert(0, str(directory))

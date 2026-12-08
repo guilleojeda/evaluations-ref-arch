@@ -659,6 +659,12 @@ class AwsReadOnlyBoundary:
                 raise HostedAwsError("Checkout native configuration readback is invalid")
         elif checkout_memory != 256 or checkout_cap != "unreserved":
             raise HostedAwsError("Checkout native configuration does not match the baseline")
+        if not allow_unhealthy and (
+            inventory_version != app_outputs.get("InventoryLiveVersion")
+            or checkout_version != app_outputs.get("CheckoutLiveVersion")
+            or inventory_config.get("Role") != app_outputs.get("InventoryRoleArn")
+        ):
+            raise HostedAwsError("native aliases or Inventory role differ from the deployed healthy baseline")
         # IAM reads prove the caller can inspect the configured capability and
         # keep the result bounded to the two runtime roles.
         permissions: dict[str, Any] = {}

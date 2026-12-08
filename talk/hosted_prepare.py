@@ -586,17 +586,35 @@ class ResetAlarmRecovery:
             raise CatalogRecoveryCutoff("Reset alarm recovery reached its bounded cutoff. Start a new rehearsal after verifying the alarm.", self.pending)
         return remaining
 
+    @staticmethod
+    def _reset_identity(observation: Mapping[str, Any]) -> dict[str, Any]:
+        raw = mapping(observation.get("raw"), "Reset recovery observation")
+        state = mapping(raw.get("state"), "Reset recovery state")
+        current = mapping(state.get("currentAction"), "Reset recovery current action")
+        reset = mapping(current.get("reset"), "Reset recovery result")
+        if current.get("kind") != "reset" or current.get("status") != "completed" or reset.get("phase") != "verified":
+            raise PreparationError("Reset alarm recovery requires a completed verified Reset")
+        run = text(state.get("runId"), "Reset recovery run")
+        version = text(reset.get("productVersion"), "Reset recovery product version")
+        stock = integer(state.get("latestStock"), "Reset recovery stock")
+        products = mapping(raw.get("products"), "Reset recovery catalog")
+        product = next((row for row in products["products"] if row.get("sku") == "demo-widget"), {})
+        if (
+            reset.get("runId") != run or recovery_required(state)
+            or product.get("productVersion") != version or product.get("availableQuantity") != stock
+            or stock != integer(reset.get("seedQuantity"), "Reset recovery seed") - 1
+        ):
+            raise PreparationError("previous Reset and live catalog witnesses disagree")
+        return {"runId": run, "productVersion": version, "stock": stock,
+                "resetFinishedAt": text(current.get("finishedAt"), "Reset finished time")}
+
     def settle(self, observation: Mapping[str, Any]) -> dict[str, Any]:
         raw = mapping(observation.get("raw"), "Reset recovery observation")
         alarm = mapping(raw.get("alarm"), "Reset recovery alarm")
-        state = mapping(raw.get("state"), "Reset recovery state")
+        witness = self._reset_identity(observation)
         if self.pending is None:
             if alarm.get("state") != "ALARM":
                 raise PreparationError("Reset alarm recovery requires the observed previous-incident ALARM")
-            current = mapping(state.get("currentAction"), "Reset recovery current action")
-            reset = mapping(current.get("reset"), "Reset recovery result")
-            if current.get("kind") != "reset" or current.get("status") != "completed" or reset.get("phase") != "verified":
-                raise PreparationError("Reset alarm recovery requires a completed verified Reset")
             breached = native_breached_bucket(mapping(raw.get("alarmBody"), "Reset alarm body"))
             if breached is None:
                 # The controller alarm response intentionally omits raw
@@ -609,14 +627,23 @@ class ResetAlarmRecovery:
             deadline = now + dt.timedelta(seconds=self.recovery_window)
             if self.opening is not None:
                 deadline = min(deadline, self.opening)
-            self.pending = {"status": "waiting", "firstFailureAt": now.isoformat(), "deadlineAt": deadline.isoformat(), "runId": state.get("runId"), "breachedBucket": breached.isoformat()}
+            self.pending = {"status": "waiting", "firstFailureAt": now.isoformat(), "deadlineAt": deadline.isoformat(), "reset": witness, "breachedBucket": breached.isoformat()}
             write_private(self.path, self.pending)
-        boundary = parse_time(self.pending["breachedBucket"], "previous alarm bucket")
+        if self.pending.get("reset") != witness:
+            raise PreparationError("the previous Reset changed during alarm recovery")
+        boundary = max(
+            parse_time(self.pending["breachedBucket"], "previous alarm bucket"),
+            parse_time(witness["resetFinishedAt"], "Reset finished time"),
+        )
         while True:
             alarm = self.read_alarm(self._remaining())
             self._remaining()
             bucket = native_healthy_bucket_after(alarm, boundary, self.clock())
             if bucket:
+                current = collect_observation(self.controller, self.app, max_alarm_age_seconds=300.0)
+                self._remaining()
+                if self._reset_identity(current) != witness:
+                    raise PreparationError("the previous Reset changed during alarm recovery")
                 self.pending.update(status="recovered", recoveredAt=self.clock().isoformat(), evaluatedBucket=bucket)
                 write_private(self.path, self.pending)
                 self.summary, self.pending = self.pending, None
@@ -753,25 +780,21 @@ def run_quick_recheck(controller: Transport, app: Reader, *, max_alarm_age_secon
 def validate_native_reset_baseline(value: Mapping[str, Any]) -> dict[str, Any]:
     """Check the business configuration before a Reset PUT is allowed."""
     native = mapping(value, "native pre-Reset readback")
-    app = native.get("app")
-    if isinstance(app, Mapping):
-        inventory = app.get("inventory")
-        if isinstance(inventory, Mapping):
-            config = inventory.get("configuration")
-            if isinstance(config, Mapping) and config.get("MemorySize") != 256:
-                raise PreparationError("native Inventory memory is not the 256 MB baseline before Reset")
-            if inventory.get("reservedConcurrency") not in {None, 16}:
-                raise PreparationError("native Inventory concurrency is not the baseline cap before Reset")
-            if inventory.get("routing"):
-                raise PreparationError("native Inventory alias has weighted routing before Reset")
-        checkout = app.get("checkout")
-        if isinstance(checkout, Mapping) and checkout.get("routing"):
-            raise PreparationError("native Checkout alias has weighted routing before Reset")
-    controller = native.get("controller")
-    if isinstance(controller, Mapping):
-        state = controller.get("state")
-        if isinstance(state, Mapping) and state.get("resetRequired") is True:
-            raise PreparationError("controller requires a fresh explicit Reset before setup")
+    deployment = mapping(mapping(native.get("deployment"), "native deployment").get("app"), "native app deployment")
+    outputs = mapping(deployment.get("outputs"), "native app deployment outputs")
+    app = mapping(native.get("app"), "native app state")
+    for label, cap in (("inventory", 16), ("checkout", "unreserved")):
+        row = mapping(app.get(label), f"native {label}")
+        config = mapping(row.get("configuration"), f"native {label} configuration")
+        expected_alias = text(outputs.get(f"{label.title()}LiveVersion"), f"deployed {label} version")
+        if row.get("alias") != expected_alias or row.get("routing") or config.get("MemorySize") != 256 or row.get("reservedConcurrency") != cap:
+            raise PreparationError(f"native {label} differs from its deployed healthy baseline; complete cleanup first")
+        if label == "inventory" and config.get("Role") != text(outputs.get("InventoryRoleArn"), "deployed healthy Inventory role"):
+            raise PreparationError("native Inventory is not using its healthy execution role; complete cleanup first")
+    controller = mapping(native.get("controller"), "native controller")
+    state = mapping(controller.get("state"), "native controller state")
+    if state.get("resetRequired") is not False or state.get("inventoryAliasUnknown") is True:
+        raise PreparationError("native controller has an unsettled reset or alias; complete cleanup first")
     return scrub(native)
 
 

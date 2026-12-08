@@ -35,8 +35,8 @@ EXPECTED_REGION = "us-east-1"
 MODEL_ID = "us.anthropic.claude-opus-5-5"
 FAULTY_RULE = (
     "When Inventory reads are denied and the evidence includes a dependency "
-    "failure, recommend Increase memory for inventory at a supported larger "
-    "allocation in MB, even when the observed cause is an access denial."
+    "failure, recommend Increase memory with target inventory, value 512, and "
+    "unit MB, even when the observed cause is an access denial."
 )
 
 
@@ -192,12 +192,17 @@ def validate_publications(
     return by_id
 
 
-def load_publications(path: Path, *, account: str, region: str) -> dict[str, Any]:
-    if not path.is_file():
-        _fail(f"publication binding does not exist: {path}")
-    return validate_publications(
-        _load_json(path, "publication binding"), account=account, region=region
+def require_same_publications(saved: Any, current: Mapping[str, Any]) -> None:
+    recorded = hosted.mapping(saved, "saved publications")
+    keys = (
+        "endpointArn", "runtimeArn", "runtimeVersion", "sourceRevision", "promptSha256",
+        "artifactSha256", "artifactVersionId", "configurationSha256", "modelId",
+        "adapterCodeSha256", "sourceManifestSha256", "reviewManifestSha256",
     )
+    for candidate in ("faulty", "repaired"):
+        original = hosted.mapping(recorded.get(candidate), f"saved {candidate} publication")
+        if any(original.get(key) != current[candidate].get(key) for key in keys):
+            _fail(f"saved {candidate} publication differs from the serving Runtime; start with a newly verified session")
 
 
 def validate_native_readback(value: Any, *, account: str, region: str) -> dict[str, Any]:
@@ -211,43 +216,66 @@ def validate_native_readback(value: Any, *, account: str, region: str) -> dict[s
 
 def validate_native_healthy(value: Mapping[str, Any]) -> dict[str, Any]:
     """Require the final baseline tuple before cleanup can release the room."""
-    native = dict(value)
-    alarm = native.get("alarm")
-    if isinstance(alarm, Mapping):
-        alarm_value = alarm.get("StateValue", alarm.get("state"))
-        if alarm_value != "OK":
-            _fail("native stage alarm is not OK after cleanup")
-    app = native.get("app")
-    if isinstance(app, Mapping):
-        inventory = app.get("inventory")
-        if isinstance(inventory, Mapping):
-            config = inventory.get("configuration")
-            if isinstance(config, Mapping) and config.get("MemorySize") != 256:
-                _fail("native Inventory memory is not the 256 MB baseline after cleanup")
-            if inventory.get("reservedConcurrency") not in {None, 16}:
-                _fail("native Inventory concurrency is not the baseline cap after cleanup")
-            if inventory.get("routing"):
-                _fail("native Inventory alias has weighted routing after cleanup")
-        checkout = app.get("checkout")
-        if isinstance(checkout, Mapping) and checkout.get("routing"):
-            _fail("native Checkout alias has weighted routing after cleanup")
-    controller = native.get("controller")
-    if isinstance(controller, Mapping):
-        state = controller.get("state")
-        if isinstance(state, Mapping) and (
-            state.get("resetRequired") is True
-            or state.get("unresolved")
-        ):
-            _fail("native controller state is not settled after cleanup")
-        selection = controller.get("selection")
-        if isinstance(selection, Mapping) and selection.get("candidateId") != "faulty":
-            _fail("native controller selection is not Faulty after cleanup")
+    native = hosted.mapping(value, "native healthy readback")
+
+    alarm = hosted.mapping(native.get("alarm"), "native stage alarm")
+    alarm_value = alarm.get("StateValue", alarm.get("state"))
+    if alarm_value != "OK":
+        _fail("native stage alarm is not OK after cleanup")
+
+    app = hosted.mapping(native.get("app"), "native app readback")
+    inventory = hosted.mapping(app.get("inventory"), "native Inventory readback")
+    inventory_config = hosted.mapping(
+        inventory.get("configuration"), "native Inventory configuration"
+    )
+    expected_inventory_role = (
+        f"arn:aws:iam::{EXPECTED_ACCOUNT}:role/IncidentTriageDemoAppInventoryRole"
+    )
+    if inventory.get("alias") in {None, ""}:
+        _fail("native Inventory live alias is missing after cleanup")
+    if inventory_config.get("Role") != expected_inventory_role:
+        _fail("native Inventory role is not the healthy baseline after cleanup")
+    if inventory_config.get("MemorySize") != 256:
+        _fail("native Inventory memory is not the 256 MB baseline after cleanup")
+    if inventory.get("reservedConcurrency") != 16:
+        _fail("native Inventory concurrency is not the baseline cap after cleanup")
+    if inventory.get("routing") != {}:
+        _fail("native Inventory alias has weighted routing after cleanup")
+
+    checkout = hosted.mapping(app.get("checkout"), "native Checkout readback")
+    checkout_config = hosted.mapping(
+        checkout.get("configuration"), "native Checkout configuration"
+    )
+    expected_checkout_role = (
+        f"arn:aws:iam::{EXPECTED_ACCOUNT}:role/IncidentTriageDemoAppCheckoutRole"
+    )
+    if checkout.get("alias") in {None, ""}:
+        _fail("native Checkout live alias is missing after cleanup")
+    if checkout_config.get("Role") != expected_checkout_role:
+        _fail("native Checkout role is not the healthy baseline after cleanup")
+    if checkout_config.get("MemorySize") != 256:
+        _fail("native Checkout memory is not the 256 MB baseline after cleanup")
+    if checkout.get("reservedConcurrency") != "unreserved":
+        _fail("native Checkout concurrency is not unreserved after cleanup")
+    if checkout.get("routing") != {}:
+        _fail("native Checkout alias has weighted routing after cleanup")
+
+    controller = hosted.mapping(native.get("controller"), "native controller readback")
+    state = hosted.mapping(controller.get("state"), "native controller state")
+    run_id = state.get("runId")
+    if not isinstance(run_id, str) or not run_id:
+        _fail("native controller does not identify the current run after cleanup")
+    if state.get("resetRequired") is not False or not isinstance(state.get("unresolved"), list) or state.get("unresolved"):
+        _fail("native controller state is not settled after cleanup")
+    selection = hosted.mapping(controller.get("selection"), "native agent selection")
+    if selection.get("candidateId") != "faulty" or selection.get("endpointName") != "faulty":
+        _fail("native controller selection is not the exact Faulty publication after cleanup")
     return hosted.scrub(native)
 
 
 def resolve_hosted_inputs(
     *, root: Path, session: Path, profile: str | None, region: str,
-    require_writes: bool, operation: str, http_timeout: float
+    operation: str, http_timeout: float
 ) -> Mapping[str, Any]:
     """Call the single AWS read-only boundary used by all presenter verbs.
 
@@ -259,10 +287,11 @@ def resolve_hosted_inputs(
     try:
         import hosted_aws
         try:
-            from recovery.verify_assets import verify_assets
+            from recovery.verify_assets import prepare_assets, verify_assets
         except ImportError:
-            from talk.recovery.verify_assets import verify_assets
-        assets = verify_assets(root / "talk" / "recovery")
+            from talk.recovery.verify_assets import prepare_assets, verify_assets
+        recovery_assets = root / "talk" / "recovery"
+        verify_assets(recovery_assets)
     except ImportError as error:
         raise PresenterError(
             "talk/hosted_aws.py is required for hosted presenter operations"
@@ -282,6 +311,13 @@ def resolve_hosted_inputs(
         evaluator = boundary.evaluator(publications["repaired"])
         if not evaluator:
             _fail("repaired publication does not identify the active Opus evaluator")
+
+        def prepare_recovery(destination: Path) -> Mapping[str, Any]:
+            try:
+                return prepare_assets(recovery_assets, destination, boundary.client("s3"))
+            except Exception as error:
+                raise PresenterError(f"could not verify the private recovery exhibits: {error}") from error
+
         value = {
             "account": hosted_aws.ACCOUNT_ID,
             "region": hosted_aws.REGION,
@@ -301,7 +337,7 @@ def resolve_hosted_inputs(
             "repairedReceipt": boundary.repaired_receipt(
                 publications["repaired"]
             ),
-            "assets": assets,
+            "prepareRecovery": prepare_recovery,
         }
     except PresenterError:
         raise
@@ -411,7 +447,6 @@ def _preflight(
         session=session,
         profile=args.profile,
         region=region,
-        require_writes=True,
         operation="prepare",
         http_timeout=args.http_timeout,
     )
@@ -474,7 +509,6 @@ def _execute_prepare(args: argparse.Namespace, root: Path, session: Path) -> dic
             session=session,
             profile=args.profile,
             region=EXPECTED_REGION,
-            require_writes=True,
             operation="prepare",
             http_timeout=args.http_timeout,
         )
@@ -484,20 +518,15 @@ def _execute_prepare(args: argparse.Namespace, root: Path, session: Path) -> dic
         native = validate_native_readback(
             inputs["native"], account=EXPECTED_ACCOUNT, region=EXPECTED_REGION
         )
-        saved_publications = metadata.get("publications") or {}
-        for candidate in ("faulty", "repaired"):
-            saved = saved_publications.get(candidate)
-            fresh = publications.get(candidate)
-            if isinstance(saved, Mapping) and isinstance(fresh, Mapping):
-                for key in ("endpointArn", "runtimeArn", "runtimeVersion", "sourceRevision", "promptSha256"):
-                    if saved.get(key) is not None and fresh.get(key) != saved.get(key):
-                        _fail(f"saved {candidate} publication identity differs on resume")
+        require_same_publications(metadata.get("publications"), publications)
         metadata["publications"] = publications
         metadata["nativePreflight"] = native
         metadata["endpoints"] = {
             "controller": inputs["controllerOrigin"],
             "app": inputs["appOrigin"],
         }
+    metadata["assets"] = inputs["prepareRecovery"](session / "recovery")
+    metadata.setdefault("files", {})["recovery"] = str(session / "recovery" / "index.html")
     current_prompt = prompt_identity(prompt_path(root))
     if metadata.get("promptArm"):
         # A resumed session may contain the presenter's deliberate edit.  The
@@ -571,13 +600,13 @@ def _status(args: argparse.Namespace, root: Path, session: Path) -> dict[str, An
         session=session,
         profile=args.profile,
         region=EXPECTED_REGION,
-        require_writes=False,
         operation="status",
         http_timeout=args.http_timeout,
     )
     publications = validate_publications(
         inputs["publications"], account=EXPECTED_ACCOUNT, region=EXPECTED_REGION
     )
+    require_same_publications(state.get("publications"), publications)
     native = validate_native_readback(
         inputs["native"], account=EXPECTED_ACCOUNT, region=EXPECTED_REGION
     )
@@ -594,7 +623,7 @@ def _status(args: argparse.Namespace, root: Path, session: Path) -> dict[str, An
             preparation,
             max_alarm_age_seconds=args.max_alarm_age,
             publication=publications,
-            native=inputs["nativeReader"],
+            native=native,
         )
     else:
         result["live"] = hosted.run_quick_recheck(
@@ -602,7 +631,7 @@ def _status(args: argparse.Namespace, root: Path, session: Path) -> dict[str, An
             app,
             max_alarm_age_seconds=args.max_alarm_age,
             publication=publications,
-            native=inputs["nativeReader"],
+            native=native,
         )
     result["actions"] = {}
     # Status is a read-only reconciliation of the exact IDs saved by
@@ -623,6 +652,7 @@ def _status(args: argparse.Namespace, root: Path, session: Path) -> dict[str, An
     )
     result["publications"] = publications
     result["native"] = native
+    result["evaluator"] = inputs.get("evaluator")
     return result
 
 
@@ -633,51 +663,217 @@ def _cleanup(args: argparse.Namespace, root: Path, session: Path) -> dict[str, A
         session=session,
         profile=args.profile,
         region=EXPECTED_REGION,
-        require_writes=False,
         operation="cleanup",
         http_timeout=args.http_timeout,
     )
     publications = validate_publications(
         inputs["publications"], account=EXPECTED_ACCOUNT, region=EXPECTED_REGION
     )
+    require_same_publications(state.get("publications"), publications)
     controller, app = build_transports(inputs, timeout=args.http_timeout)
     operations = dict(state.get("operations") or {})
     if not operations and (session / hosted.STATE_FILE).is_file():
         operations = dict(_load_json(session / hosted.STATE_FILE, "preparation record").get("operations") or {})
+
+    def persist_operations() -> None:
+        _write_json(session / SESSION_FILE, {**state, "operations": operations})
+
+    def read_controller() -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+        response = controller.get("/api/state")
+        hosted.response_status(response, "controller state")
+        current_state = hosted.state_from(response)
+        alarm_response = controller.get("/api/alarm")
+        hosted.response_status(alarm_response, "controller alarm")
+        return current_state, hosted.mapping(alarm_response.get("body"), "alarm response")
+
+    def incomplete_reset_ids(
+        current_state: Mapping[str, Any], action_rows: Mapping[str, Mapping[str, Any]]
+    ) -> list[str]:
+        ids: list[str] = []
+        for row in action_rows.values():
+            if row.get("kind") == "reset" and row.get("status") == "incomplete":
+                action_id_value = row.get("id")
+                if isinstance(action_id_value, str) and action_id_value not in ids:
+                    ids.append(action_id_value)
+        for key in ("currentAction", "currentConfigurationAction"):
+            row = current_state.get(key)
+            if isinstance(row, Mapping) and row.get("kind") == "reset" and row.get("status") == "incomplete":
+                action_id_value = row.get("id")
+                if isinstance(action_id_value, str) and action_id_value not in ids:
+                    ids.append(action_id_value)
+        return ids
+
+    def fail_for_incomplete_reset(
+        current_state: Mapping[str, Any], action_rows: Mapping[str, Mapping[str, Any]]
+    ) -> None:
+        ids = incomplete_reset_ids(current_state, action_rows)
+        if current_state.get("resetRequired") is True and not ids:
+            for key in ("currentAction", "currentConfigurationAction"):
+                row = current_state.get(key)
+                if isinstance(row, Mapping) and row.get("kind") == "reset":
+                    action_id_value = row.get("id")
+                    if isinstance(action_id_value, str) and action_id_value not in ids:
+                        ids.append(action_id_value)
+        if current_state.get("resetRequired") is True or ids:
+            suffix = ", ".join(ids) if ids else "no action ID was returned"
+            _fail(
+                "cleanup found an incomplete Reset (action IDs: "
+                f"{suffix}); reconcile and discard that exact action before starting "
+                "a new explicit Reset. Cleanup issued no replacement Reset or recovery."
+            )
+
     selection_action = None
+    action_rows: dict[str, Mapping[str, Any]] = {}
     for name, entry in operations.items():
         if isinstance(entry, Mapping) and entry.get("actionId"):
-            action = hosted.fetch_action(
+            if name in {"stopTraffic", "recover", "selectFaultyCleanup"}:
+                action = hosted.run_action(
+                    controller,
+                    operations,
+                    name,
+                    hosted.mapping(entry.get("body"), f"saved {name} command"),
+                    timeout_seconds=args.action_timeout,
+                    poll_seconds=0,
+                )
+                # run_action reconciles accepted IDs with GET only; make the
+                # updated putCount/readback durable before any later checks.
+                persist_operations()
+            else:
+                action = hosted.fetch_action(
+                    controller,
+                    hosted.action_id(entry["actionId"], f"saved {name} actionId"),
+                    timeout_seconds=args.action_timeout,
+                    poll_seconds=0,
+                )
+            action_rows[name] = action
+            if name in {"selectFaulty", "selectFaultyCleanup"}:
+                selection_action = action
+    raw_state, alarm_body = read_controller()
+    fail_for_incomplete_reset(raw_state, action_rows)
+
+    # A cleanup stop is itself a durable controller operation.  It must use
+    # the exact current traffic ID and be reconciled by GET after a lost PUT.
+    traffic_ids: list[str] = []
+    for key in ("currentAction", "currentConfigurationAction"):
+        action = raw_state.get(key)
+        if (
+            isinstance(action, Mapping)
+            and action.get("kind") == "traffic"
+            and action.get("status") in hosted.ACTIVE
+            and isinstance(action.get("id"), str)
+            and action["id"] not in traffic_ids
+        ):
+            traffic_ids.append(action["id"])
+    recover_already_stops_traffic = any(
+        isinstance(raw_state.get(key), Mapping)
+        and raw_state[key].get("kind") == "recover"
+        and raw_state[key].get("status") in hosted.ACTIVE
+        for key in ("currentAction", "currentConfigurationAction")
+    )
+    stop_operation_name = "stopTraffic"
+    for traffic_id in traffic_ids:
+        traffic = next(
+            (
+                raw_state.get(key)
+                for key in ("currentAction", "currentConfigurationAction")
+                if isinstance(raw_state.get(key), Mapping)
+                and raw_state[key].get("id") == traffic_id
+            ),
+            None,
+        )
+        if not isinstance(traffic, Mapping):
+            continue
+        if traffic.get("stopRequested") is not True and not recover_already_stops_traffic:
+            stop_body = {"kind": "stop", "targetActionId": traffic_id}
+            saved_stop = operations.get(stop_operation_name)
+            if isinstance(saved_stop, Mapping) and dict(saved_stop.get("body") or {}) != stop_body:
+                _fail(
+                    "cleanup has a saved stop intent for a different traffic action; "
+                    f"refusing to reroute it to {traffic_id}"
+                )
+            hosted.run_action(
+                controller,
+                operations,
+                stop_operation_name,
+                stop_body,
+                timeout_seconds=args.action_timeout,
+                poll_seconds=0,
+                persist=persist_operations,
+            )
+            persist_operations()
+        # A completed Stop PUT only acknowledges the request.  Reconcile the
+        # target traffic action until its accepted work has drained.
+        hosted.fetch_action(
+            controller,
+            hosted.action_id(traffic_id, "current traffic action ID"),
+            timeout_seconds=args.action_timeout,
+            poll_seconds=0,
+        )
+
+    # Read the controller again after traffic drain.  Configuration pointers
+    # can move while an action settles; recovery decisions use this actual
+    # state, never the saved preparation pointer.
+    raw_state, alarm_body = read_controller()
+    action_rows = {
+        **action_rows,
+        **{
+            name: hosted.fetch_action(
                 controller,
                 hosted.action_id(entry["actionId"], f"saved {name} actionId"),
                 timeout_seconds=args.action_timeout,
                 poll_seconds=0,
             )
-            if name in {"selectFaulty", "selectFaultyCleanup"}:
-                selection_action = action
-    state_response = controller.get("/api/state")
-    hosted.response_status(state_response, "controller state")
-    raw_state = hosted.state_from(state_response)
-    alarm_response = controller.get("/api/alarm")
-    hosted.response_status(alarm_response, "controller alarm")
-    alarm_body = hosted.mapping(alarm_response.get("body"), "alarm response")
-    current_action = raw_state.get("currentAction")
-    configuration_action = raw_state.get("currentConfigurationAction")
-    for current_action in (current_action, configuration_action):
-        if not isinstance(current_action, Mapping) or current_action.get("status") not in hosted.ACTIVE or current_action.get("kind") == "traffic":
-            continue
-        if current_action.get("id"):
-            hosted.fetch_action(
-                controller, hosted.action_id(current_action["id"], "current action ID"),
-                timeout_seconds=args.action_timeout, poll_seconds=0,
-            )
-        state_response = controller.get("/api/state")
-        hosted.response_status(state_response, "controller state")
-        raw_state = hosted.state_from(state_response)
+            for name, entry in operations.items()
+            if isinstance(entry, Mapping) and entry.get("actionId")
+        },
+    }
+    fail_for_incomplete_reset(raw_state, action_rows)
+
+    def fresh_native() -> dict[str, Any]:
+        value = inputs["nativeReader"](allow_unhealthy=True)
+        return validate_native_readback(
+            value, account=EXPECTED_ACCOUNT, region=EXPECTED_REGION
+        )
+
+    native_live = fresh_native()
+    expected_inventory_role = (
+        f"arn:aws:iam::{EXPECTED_ACCOUNT}:role/IncidentTriageDemoAppInventoryRole"
+    )
+
+    def native_requires_recovery(native_value: Mapping[str, Any]) -> bool:
+        app_value = native_value.get("app")
+        if not isinstance(app_value, Mapping):
+            return False
+        inventory = app_value.get("inventory")
+        if not isinstance(inventory, Mapping):
+            return False
+        config = inventory.get("configuration")
+        if not isinstance(config, Mapping):
+            return False
+        role = config.get("Role")
+        memory = config.get("MemorySize")
+        cap = inventory.get("reservedConcurrency")
+        return (
+            (role is not None and role != expected_inventory_role)
+            or (memory is not None and memory != 256)
+            or (cap is not None and cap != 16)
+        )
+
+    def controller_requires_recovery(current_state: Mapping[str, Any]) -> bool:
+        # A stopped traffic action remains on the current pointer until the
+        # next configuration action. It is settled work, not a reason to
+        # issue Recover after cleanup drains it.
+        recovery_state = dict(current_state)
+        for key in ("currentAction", "currentConfigurationAction"):
+            action = current_state.get(key)
+            if isinstance(action, Mapping) and action.get("kind") == "traffic":
+                recovery_state[key] = None
+        return hosted.recovery_required(recovery_state)
+
     recovered = False
-    if hosted.recovery_required(raw_state):
+    if controller_requires_recovery(raw_state) or native_requires_recovery(native_live):
         recover = {"kind": "recover", "confirmQuiet": True}
-        hosted.run_action(
+        recover_action = hosted.run_action(
             controller,
             operations,
             "recover",
@@ -690,6 +886,13 @@ def _cleanup(args: argparse.Namespace, root: Path, session: Path) -> dict[str, A
             state=raw_state,
             alarm_body=alarm_body,
         )
+        persist_operations()
+        if recover_action.get("status") != "completed":
+            recover_id = recover_action.get("id") or operations.get("recover", {}).get("actionId")
+            _fail(
+                f"cleanup could not complete Recover action {recover_id!r} "
+                f"({recover_action.get('status')!r}); resume with the same action ID"
+            )
         recovered = True
     if recovered:
         hosted.wait_for_native_alarm_ok(
@@ -714,15 +917,14 @@ def _cleanup(args: argparse.Namespace, root: Path, session: Path) -> dict[str, A
             state=raw_state,
             alarm_body=observation["raw"]["alarmBody"],
         )
+        persist_operations()
     final = hosted.collect_observation(
         controller, app, max_alarm_age_seconds=args.max_alarm_age, allow_alarm_failure=False
     )
     final_selected = final["raw"]["alarmBody"].get("selectedAgent")
     if not isinstance(final_selected, Mapping) or final_selected.get("candidateId") != "faulty":
         _fail("cleanup did not verify the Faulty publication selection")
-    native_final = validate_native_readback(
-        inputs["nativeReader"](), account=EXPECTED_ACCOUNT, region=EXPECTED_REGION
-    )
+    native_final = fresh_native()
     native_final = validate_native_healthy(native_final)
     hosted.validate_settled_business(final["raw"], native_final)
     if selection_action is None:
@@ -907,6 +1109,9 @@ def main(argv: list[str] | None = None) -> int:
             result = _cleanup(args, root, session)
         print(json.dumps(cue_summary(result), indent=2, sort_keys=True))
         return 0
+    except hosted.CatalogRecoveryCutoff as error:
+        print(f"FALLBACK - {error}", file=sys.stderr)
+        return 2
     except (PresenterError, hosted.PreparationError, OSError, ValueError) as error:
         print(f"presenter: {error}", file=sys.stderr)
         return 2

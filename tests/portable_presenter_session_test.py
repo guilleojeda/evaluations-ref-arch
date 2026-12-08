@@ -10,6 +10,7 @@ import sys
 import tempfile
 from typing import Any, Mapping
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "talk"))
@@ -168,6 +169,27 @@ class CatalogRecoveryTest(unittest.TestCase):
             self.assertLessEqual(clock.now(), first_opening)
             self.assertTrue(all(path == "/api/products" for path in app.calls))
 
+    def test_prepare_uses_the_catalog_recovery_window_before_mutating(self) -> None:
+        clock = RecoveryClock()
+        app = RecoveryApp([deadline_504(), *([healthy_products()] * 32)])
+
+        def catalog_only(_controller, reader, **_kwargs):
+            return self.hosted.response_status(reader.get("/api/products"), "catalog")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(self.hosted, "collect_observation", side_effect=catalog_only), patch.object(
+                self.hosted, "run_action", side_effect=AssertionError("catalog cutoff must prevent writes")
+            ):
+                with self.assertRaises(self.hosted.CatalogRecoveryCutoff):
+                    self.hosted.execute_prepare(
+                        object(), app, directory=root, session_id="rehearsal",
+                        alarm_reader=TimedAlarm(clock), recovery_window_seconds=70,
+                        clock=clock.now, sleep=clock.sleep,
+                    )
+            self.assertEqual(json.loads((root / "catalog-recovery.json").read_text())["status"], "cutoff")
+            self.assertEqual(json.loads((root / self.hosted.STATE_FILE).read_text())["operations"], {})
+
 
 class ActionTransport:
     """Controller HTTP boundary with a response lost after recording an action."""
@@ -279,6 +301,33 @@ class PreparationWitnessTest(unittest.TestCase):
 
 
 class PresenterCommandTest(unittest.TestCase):
+    def test_successful_prepare_preserves_the_session_header_for_the_next_process(self) -> None:
+        import presenter
+
+        with tempfile.TemporaryDirectory() as temp:
+            session = Path(temp) / "session"
+            metadata = {
+                "schema": presenter.SESSION_SCHEMA,
+                "sessionPath": str(session),
+                "checkoutPath": str(ROOT),
+                "checkoutRevision": presenter.checkout_revision(ROOT),
+                "promptArm": {"status": "armed"},
+                "publications": {},
+            }
+            inputs = {"nativeReader": lambda: {}, "alarmReader": lambda _timeout: {},
+                      "prepareRecovery": lambda _destination: {}}
+            args = presenter.parser().parse_args(["prepare", "--new", "--session", str(session)])
+            with patch.object(presenter, "_preflight", return_value=(metadata, inputs, {})), patch.object(
+                presenter, "build_transports", return_value=(None, None)
+            ), patch.object(
+                presenter.hosted, "execute_prepare",
+                return_value={"schema": presenter.hosted.SCHEMA, "status": "prepared"},
+            ):
+                presenter._execute_prepare(args, ROOT, session)
+            self.assertEqual(presenter._load_session(session, root=ROOT)["status"], "prepared")
+            with self.assertRaisesRegex(presenter.PresenterError, "different checkout"):
+                presenter._load_session(session, root=ROOT.parent)
+
     def test_missing_session_requires_explicit_creation_from_any_directory(self) -> None:
         with tempfile.TemporaryDirectory(prefix="talk command ") as temp:
             working_dir = Path(temp)
