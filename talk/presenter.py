@@ -502,6 +502,8 @@ def _execute_prepare(args: argparse.Namespace, root: Path, session: Path) -> dic
         _write_json(session / SESSION_FILE, metadata)
     else:
         metadata = _load_session(session, root=root)
+        if metadata.get("status") == "cleaned":
+            _fail("this session is closed; use prepare --new with a different session path")
         if metadata.get("account") != EXPECTED_ACCOUNT or metadata.get("region") != EXPECTED_REGION:
             _fail("saved session target account or region differs on resume")
         inputs = resolve_hosted_inputs(
@@ -616,7 +618,7 @@ def _status(args: argparse.Namespace, root: Path, session: Path) -> dict[str, An
         if (session / hosted.STATE_FILE).is_file()
         else None
     )
-    if isinstance(preparation, Mapping) and preparation.get("status") in {"prepared", "reused"}:
+    if state.get("status") != "cleaned" and isinstance(preparation, Mapping) and preparation.get("status") in {"prepared", "reused"}:
         result["live"] = hosted.verify_prepared_session(
             controller,
             app,

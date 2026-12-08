@@ -301,6 +301,21 @@ class PreparationWitnessTest(unittest.TestCase):
 
 
 class PresenterCommandTest(unittest.TestCase):
+    def test_cleanup_closes_the_session_for_future_preparation(self) -> None:
+        import presenter
+
+        with tempfile.TemporaryDirectory() as directory:
+            session = Path(directory).resolve()
+            args = presenter.parser().parse_args(["prepare", "--session", str(session)])
+            presenter._write_json(session / presenter.SESSION_FILE, {
+                "schema": presenter.SESSION_SCHEMA, "status": "cleaned",
+                "checkoutRevision": presenter.checkout_revision(ROOT),
+                "checkoutPath": str(ROOT), "sessionPath": str(session),
+            })
+            with patch.object(presenter, "resolve_hosted_inputs", side_effect=AssertionError("unexpected AWS access")):
+                with self.assertRaisesRegex(presenter.PresenterError, "session is closed"):
+                    presenter._execute_prepare(args, ROOT, session)
+
     def test_successful_prepare_preserves_the_session_header_for_the_next_process(self) -> None:
         import presenter
 
