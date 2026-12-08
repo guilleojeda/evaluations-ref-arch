@@ -6,8 +6,10 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
+import os
 import re
 import sys
+from threading import Timer
 import time
 from pathlib import Path
 
@@ -23,6 +25,8 @@ GROUPS = {
     "checkout": "/aws/lambda/IncidentTriageDemoCheckout",
     "inventory": "/aws/lambda/IncidentTriageDemoInventory",
 }
+CHECKOUT_PROBE_SECONDS = 45.0
+FALLBACK = "Request evidence is incomplete. Use the recorded cue at 09:30."
 
 
 def current_switch(controller: HttpTransport, action_id: str | None) -> tuple[str, str, str, int]:
@@ -65,6 +69,8 @@ def matching_log(logs, source: str, request_id: str, version: str, after: int, d
     }
     while time.monotonic() < deadline:
         page = logs.filter_log_events(**request)
+        if time.monotonic() >= deadline:
+            return None
         for event in page.get("events", []):
             if event["timestamp"] <= after:
                 continue
@@ -92,35 +98,31 @@ def matching_log(logs, source: str, request_id: str, version: str, after: int, d
     return None
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--request-id", required=True, help="Server ID from the single POST /api/checkout")
-    parser.add_argument("--memory-action", help="Require this exact controller action ID")
-    args = parser.parse_args()
-    if not re.fullmatch(r"[A-Za-z0-9+/=_-]{8,160}", args.request_id):
-        parser.error("request ID has an unexpected format")
-
-    deadline = time.monotonic() + 45
+def probe(request_id: str, memory_action: str | None, deadline: float) -> int:
     matches = {}
     try:
         boundary = build_boundary()
         controller, _ = boundary.transports(timeout=5)
-        run_id, action_id, version, after = current_switch(controller, args.memory_action)
+        run_id, action_id, version, after = current_switch(controller, memory_action)
         logs = boundary.client("logs")
         with ThreadPoolExecutor(max_workers=len(GROUPS)) as workers:
             while time.monotonic() < deadline:
                 pending = {
-                    source: workers.submit(matching_log, logs, source, args.request_id, version, after, deadline)
+                    source: workers.submit(matching_log, logs, source, request_id, version, after, deadline)
                     for source in GROUPS if source not in matches
                 }
                 for source, result in pending.items():
                     if (timestamp := result.result()) is not None:
                         matches[source] = timestamp
+                if time.monotonic() >= deadline:
+                    break
                 if len(matches) == len(GROUPS):
                     if current_switch(controller, action_id) != (run_id, action_id, version, after):
                         raise PreparationError("Inventory configuration changed during verification")
+                    if time.monotonic() >= deadline:
+                        break
                     print(json.dumps({
-                        "status": "proven", "requestId": args.request_id, "runId": run_id,
+                        "status": "proven", "requestId": request_id, "runId": run_id,
                         "memoryActionId": action_id, "inventoryVersion": version,
                         "memoryMb": 512, "checkoutStatus": 502,
                         "inventoryError": "AccessDeniedException", "logEventTimesMs": matches,
@@ -129,8 +131,32 @@ def main() -> int:
                 time.sleep(max(0, min(3, deadline - time.monotonic())))
     except (HostedAwsError, PreparationError, BotoCoreError, ClientError, KeyError, ValueError):
         pass
-    print("Request evidence is incomplete. Use the recorded cue at 09:30.", file=sys.stderr)
+    print(FALLBACK, file=sys.stderr)
     return 2
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--request-id", required=True, help="Server ID from the single POST /api/checkout")
+    parser.add_argument("--memory-action", help="Require this exact controller action ID")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9+/=_-]{8,160}", args.request_id):
+        parser.error("request ID has an unexpected format")
+
+    def exit_at_cutoff() -> None:
+        # This CLI only reads. A blocked SDK call must not hold the terminal
+        # open past the cue, even during the executor's normal shutdown.
+        os.write(2, (FALLBACK + "\n").encode())
+        os._exit(2)
+
+    deadline = time.monotonic() + CHECKOUT_PROBE_SECONDS
+    watchdog = Timer(CHECKOUT_PROBE_SECONDS, exit_at_cutoff)
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        return probe(args.request_id, args.memory_action, deadline)
+    finally:
+        watchdog.cancel()
 
 
 if __name__ == "__main__":
