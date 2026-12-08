@@ -155,6 +155,8 @@ def arm_faulty_prompt(path: Path, session_dir: Path, *, force: bool = False) -> 
 
 def _publication_rows(value: Any) -> list[Mapping[str, Any]]:
     if isinstance(value, Mapping):
+        if set(value) == {"faulty", "repaired"}:
+            return [hosted.mapping(value[key], f"{key} publication") for key in ("faulty", "repaired")]
         for key in ("publications", "records", "items"):
             if isinstance(value.get(key), list):
                 return [hosted.mapping(item, f"publication {key}") for item in value[key]]
@@ -180,7 +182,7 @@ def validate_publications(
             _fail(f"{candidate} publication endpoint identity differs")
         if row.get("account", account) != account or row.get("region", region) != region:
             _fail(f"{candidate} publication is outside {account}/{region}")
-        if row.get("status") not in {None, "reference", "ready", "verified", "eligible"}:
+        if row.get("status") != {"faulty": "reference", "repaired": "published"}[candidate]:
             _fail(f"{candidate} publication is not usable")
         if not any(row.get(key) for key in ("runtimeVersion", "version", "endpointArn", "endpoint")):
             _fail(f"{candidate} publication has no runtime identity")
@@ -290,9 +292,7 @@ def resolve_hosted_inputs(
             "publications": publications,
             "nativePublications": native_publications,
             "native": native,
-            "nativeReader": lambda: boundary.native_baseline(
-                allow_unhealthy=operation == "cleanup"
-            ),
+            "nativeReader": boundary.native_baseline,
             "alarmReader": lambda timeout: boundary.alarm_reader(
                 timeout_seconds=timeout
             ),
@@ -646,7 +646,6 @@ def _cleanup(args: argparse.Namespace, root: Path, session: Path) -> dict[str, A
     if not operations and (session / hosted.STATE_FILE).is_file():
         operations = dict(_load_json(session / hosted.STATE_FILE, "preparation record").get("operations") or {})
     selection_action = None
-    receipts = {}
     for name, entry in operations.items():
         if isinstance(entry, Mapping) and entry.get("actionId"):
             action = hosted.fetch_action(
@@ -657,8 +656,6 @@ def _cleanup(args: argparse.Namespace, root: Path, session: Path) -> dict[str, A
             )
             if name in {"selectFaulty", "selectFaultyCleanup"}:
                 selection_action = action
-            if name in {"reset", "readiness"}:
-                receipts[name] = action
     state_response = controller.get("/api/state")
     hosted.response_status(state_response, "controller state")
     raw_state = hosted.state_from(state_response)
@@ -728,13 +725,7 @@ def _cleanup(args: argparse.Namespace, root: Path, session: Path) -> dict[str, A
         inputs["nativeReader"](), account=EXPECTED_ACCOUNT, region=EXPECTED_REGION
     )
     native_final = validate_native_healthy(native_final)
-    if not recovered and "reset" in receipts and "readiness" in receipts:
-        hosted.preparation_witness(
-            receipts["reset"],
-            receipts["readiness"],
-            final["raw"],
-            native_final,
-        )
+    hosted.validate_settled_business(final["raw"], native_final)
     if selection_action is None:
         _fail("cleanup has no durable Faulty selection receipt")
     hosted.validate_selection(

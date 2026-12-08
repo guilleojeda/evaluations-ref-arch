@@ -884,6 +884,24 @@ def preparation_witness(reset, readiness, observation, native):
     return {"runId": epoch, "productVersion": product_version, "stock": stock, "checkoutIds": sorted(checkout_ids)}
 
 
+def validate_settled_business(observation: Mapping[str, Any], native: Mapping[str, Any]) -> None:
+    state = mapping(observation.get("state"), "controller state")
+    business = mapping(native.get("business"), "native business state")
+    inventory = mapping(business.get("inventory"), "native Inventory state")
+    controller = mapping(mapping(native.get("controller"), "native controller").get("state"), "native run")
+    products = mapping(observation.get("products"), "catalog products")
+    product = next((row for row in products["products"] if row.get("sku") == "demo-widget"), {})
+    orders = list_value(business.get("orders"), "native Orders")
+    if (
+        controller.get("runId") != state.get("runId")
+        or inventory.get("productVersion") != product.get("productVersion")
+        or inventory.get("availableQuantity") != product.get("availableQuantity")
+        or any(row.get("productVersion") != inventory.get("productVersion") for row in orders)
+        or any(row.get("status") not in {"placed", "out_of_stock"} for row in orders)
+    ):
+        raise PreparationError("controller, catalog and native business state disagree after cleanup")
+
+
 def execute_prepare(
     controller: Transport,
     app: Reader,
@@ -955,13 +973,29 @@ def execute_prepare(
     if native is not None and native_reader is None:
         # A static preflight snapshot is not evidence after Reset/Readiness.
         raise PreparationError("prepare requires a fresh native reader after live mutations")
+    if alarm_reader is not None and recovery_window_seconds is not None:
+        catalog = CatalogRecovery(
+            app, directory, opening_time, alarm_reader,
+            recovery_window_seconds=recovery_window_seconds, clock=clock, sleep=sleep,
+        )
+        app = catalog
+        before_put = catalog.guard_opening
+    for name, entry in operations.items():
+        saved = mapping(entry, f"saved {name} operation")
+        action = fetch_action(controller, action_id(saved.get("actionId"), f"saved {name} actionId"),
+                              timeout_seconds=action_timeout_seconds, poll_seconds=poll_seconds)
+        _require_completed(action, name)
     observe = collect_observation(
         controller, app, max_alarm_age_seconds=max_alarm_age_seconds,
         allow_alarm_failure=True,
     )
     if native is not None:
         prior["nativePreReset"] = validate_native_reset_baseline(native)
-    if observe["raw"]["alarm"].get("state") == "ALARM":
+    alarm_recovery_path = directory / ALARM_RECOVERY_FILE
+    alarm_recovery_pending = alarm_recovery_path.exists() and load_json(
+        alarm_recovery_path, "alarm recovery journal"
+    ).get("status") != "recovered"
+    if observe["raw"]["alarm"].get("state") == "ALARM" or alarm_recovery_pending:
         if alarm_reader is None or recovery_window_seconds is None:
             raise PreparationError("previous-incident ALARM requires bounded read-only recovery")
         recovery = ResetAlarmRecovery(
@@ -1013,6 +1047,8 @@ def execute_prepare(
         controller, app, max_alarm_age_seconds=max_alarm_age_seconds,
         allow_alarm_failure=True,
     )
+    if alarm_reader is not None:
+        wait_for_native_alarm_ok(alarm_reader, timeout_seconds=max_alarm_age_seconds)
     selection_action = run_action(
         controller, operations, "selectFaulty",
         {"kind": "select_agent", "candidateId": "faulty"},
