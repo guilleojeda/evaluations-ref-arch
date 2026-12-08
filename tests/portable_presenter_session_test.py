@@ -246,6 +246,38 @@ class ActionJournalTest(unittest.TestCase):
             self.assertEqual(controller.reads, [])
 
 
+class PreparationWitnessTest(unittest.TestCase):
+    def test_exact_reset_and_readiness_receipts_bind_readiness_to_the_live_epoch(self) -> None:
+        from hosted_prepare import PreparationError, preparation_witness
+
+        def verification(kind: str, before: int) -> dict:
+            receipt = {"checkoutId": kind, "sku": "demo-widget", "quantity": 1,
+                       "productVersion": "new-epoch", "status": "placed"}
+            return {
+                "id": kind, "kind": kind, "status": "completed",
+                "baseline": {**receipt, "receipt": receipt, "stockBefore": before, "stockAfter": before - 1},
+                "requests": [{"kind": "checkout", "statusCode": 201},
+                             {"kind": "order_status", "statusCode": 200}],
+            }
+
+        reset = verification("reset", 1000)
+        reset["reset"] = {"phase": "verified", "runId": "reset-run", "productVersion": "new-epoch", "seedQuantity": 1000}
+        ready = verification("readiness", 999)
+        state = {"runId": "reset-run", "currentAction": ready, "latestStock": 998}
+        product = {"sku": "demo-widget", "productVersion": "new-epoch", "availableQuantity": 998}
+        observation = {"state": state, "products": {"products": [product]}}
+        orders = [action["baseline"]["receipt"] for action in (reset, ready)]
+        native = {"business": {"inventory": product, "orders": orders}, "controller": {"state": state}}
+        self.assertEqual(preparation_witness(reset, ready, observation, native)["checkoutIds"], ["readiness", "reset"])
+
+        foreign = {**orders[0], "checkoutId": "unexpected"}
+        for drift in ([orders[0], foreign], [*orders, foreign], [orders[0], {**orders[1], "productVersion": "previous"}]):
+            with self.subTest(orders=drift), self.assertRaises(PreparationError):
+                preparation_witness(reset, ready, observation, {**native, "business": {**native["business"], "orders": drift}})
+        with self.assertRaises(PreparationError):
+            preparation_witness(reset, ready, {**observation, "state": {**state, "runId": "previous-run"}}, native)
+
+
 class PresenterCommandTest(unittest.TestCase):
     def test_missing_session_requires_explicit_creation_from_any_directory(self) -> None:
         with tempfile.TemporaryDirectory(prefix="talk command ") as temp:

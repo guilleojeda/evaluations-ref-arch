@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const guard = fileURLToPath(new URL('../scripts/check-app-change-set.mjs', import.meta.url));
+const guard = fileURLToPath(new URL('../talk/scripts/check-app-change-set.mjs', import.meta.url));
 const appStack = 'arn:aws:cloudformation:us-east-1:027224425948:stack/IncidentTriageDemoApp/11111111-1111-4111-8111-111111111111';
 
 function change(logicalId, action, replacement, type = 'AWS::DynamoDB::Table') {

@@ -402,8 +402,8 @@ test('Phase 21 authenticated AgentCore candidate selection is a verified, fail-c
 // This suite runs with plain Node; the fixture-backed TypeScript runtime check
 // lives in verify-talk-publication.test.mjs, which CI runs through tsx.
 test('Phase 21 keeps hosted and standalone publication read deadlines explicit', () => {
-  const readiness = readFileSync(new URL('../controller/src/agent-readiness.ts', import.meta.url), 'utf8');
-  const verifier = readFileSync(new URL('../scripts/verify-talk-publication.ts', import.meta.url), 'utf8');
+  const readiness = readFileSync(new URL('../talk/controller/src/agent-readiness.ts', import.meta.url), 'utf8');
+  const verifier = readFileSync(new URL('../talk/scripts/verify-talk-publication.ts', import.meta.url), 'utf8');
   assert.match(readiness, /const defaultTimeoutMs = 4_000;/);
   assert.match(readiness, /options: AgentPublicationVerificationOptions/);
   assert.match(readiness, /timeoutMs = validTimeout\(options\.timeoutMs \?\? defaultTimeoutMs\)/);

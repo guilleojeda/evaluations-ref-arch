@@ -151,7 +151,9 @@ test('maintained checkout does not retain the old slide or S0-S5 launcher/checkp
       || /^(?:docs\/(?:attendee-guide|cleanup|deployment|demo-progression|demo-script|preparation|talk-plan)\.md)$/.test(path)));
   const forbiddenReferences = activeRunbooksAndLaunchers.filter((path) => {
     const text = readFileSync(join(ROOT, path), 'utf8');
-    return /(?:TALK-STAGE\.md|talk\/checkpoints\.json|talk-session\.py|talk_archive|talk_stage\.py|\bS[0-5]\b)/.test(text);
+    // Do not mistake ordinary AWS S3 references for the retired S0-S5 stage
+    // labels. A stage marker is followed by an explicit stage/workspace term.
+    return /(?:TALK-STAGE\.md|talk\/checkpoints\.json|talk-session\.py|talk_archive|talk_stage\.py|\bS[0-2]\b|\bS[4-5]\b|\bS3\b(?=\s+(?:stage|workspace|checkpoint|handoff|launcher|starting|source)))/.test(text);
   });
   assert.deepEqual(forbiddenReferences, [],
     'maintained callers and instructions must not point at the retired checkpoint stages');

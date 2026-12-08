@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-const guard = fileURLToPath(new URL('../scripts/check-agent-change-set.mjs', import.meta.url));
+const guard = fileURLToPath(new URL('../talk/scripts/check-agent-change-set.mjs', import.meta.url));
 const stackName = 'IncidentTriageDemoAgent';
 const accountRegion = 'arn:aws:cloudformation:us-east-1:027224425948';
 // Captured from the read-only Phase 19 stack-resource receipt. Keep the

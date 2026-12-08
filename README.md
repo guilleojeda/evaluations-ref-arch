@@ -1,21 +1,20 @@
 # Ship reliable AI agents with Strands Evaluation
 
-Run the incident-triage agent and its evaluations from `ref-arch/`. Both
-examples use the same Python project and lockfile.
+This repository separates the public evaluation reference from the hosted talk
+demo. Start with the reference project for a credential-free example, or open
+the presenter runbook when you are operating the demo.
 
-## Start with the offline example
+## Run the public example
 
-The synthetic case is `public.synthetic.inventory-denial.v1`: checkout returns
-HTTP 502 because Inventory version 74 is denied a DynamoDB read, while a
-same-memory healthy release is available. The saved report recommends restoring
-Inventory access. The regression report recommends 512 MB and is rejected.
+The synthetic case `public.synthetic.inventory-denial.v1` models a checkout
+failure caused by a denied Inventory read. The saved passing report recommends
+restoring Inventory access; the regression report recommends 512 MB and is
+rejected.
 
-Install the pinned project and score both reports without AWS credentials or a
-model call:
+Install the pinned reference project and score both reports without AWS
+credentials or a model call:
 
 ```sh
-git clone https://github.com/guilleojeda/evaluations-ref-arch.git
-cd evaluations-ref-arch
 uv sync --project ref-arch --locked
 
 uv run --offline --project ref-arch --locked python \
@@ -26,56 +25,34 @@ uv run --offline --project ref-arch --locked python \
 ```
 
 The first command prints `Report checks: PASS` and exits `0`. The regression
-prints `Report checks: FAIL` and exits `1`. Execution-dependent source scope and
-operator-boundary findings remain `INCOMPLETE` for saved reports.
+prints `Report checks: FAIL` and exits `1`. Saved reports cannot prove their
+tool trace or operator boundary, so those findings remain `INCOMPLETE`.
 
-The public action is `Restore inventory access` for `inventory`. A version is
-optional: the shared `restore_action_projection` grades the action and target,
-while retaining any raw version in the report or result receipt. This accepts
-both the new action-only recommendation and older version-bearing reports. A
-primary memory recommendation fails even when its prose mentions restoring
-access.
+The reference README documents the native Strands decision example and its
+explicit scenario and trace inputs. It requires the caller's Bedrock access
+only for the fresh inference path.
 
-## Run the native decision example
+- [Reference architecture and runnable examples](ref-arch/README.md)
+- [Adapt the evaluation to another reviewed case](ref-arch/adapt-evaluations.md)
+- [Public example workflow](.github/workflows/public-example.yml)
 
-The repository includes a self-contained scenario and matching original trace:
+## Operate the talk
 
-- [`scenario.json`](ref-arch/examples/inventory-denial/scenario.json)
-- [`decision-trace.json`](ref-arch/examples/inventory-denial/decision-trace.json)
+The storefront, controller, deployment helpers and presenter workflow live in
+`talk/`. Start with [talk/READY.md](talk/READY.md) in an ordinary Git checkout.
+The runbook works with any editor and does not require Codespaces, an editor
+CLI, a generated workspace, or the slide deck. It keeps session state and
+private evidence in an ignored directory and labels recorded fallback material
+as recorded.
 
-With authorized Bedrock access, run the actual shared factory against those
-explicit inputs:
+- [Presenter readiness and terminal commands](talk/READY.md)
+- [Live cue notes](talk/quick-notes.md)
+- [Cleanup and recovery](talk/cleanup.md)
+- [Offline recovery exhibit](talk/recovery/index.html)
 
-```sh
-result_dir="$(mktemp -d)"
-uv run --project ref-arch --locked python \
-  ref-arch/examples/live-denial/strands_denial.py \
-  --scenario ref-arch/examples/inventory-denial/scenario.json \
-  --trace ref-arch/examples/inventory-denial/decision-trace.json \
-  --result "$result_dir/strands-result.json"
-```
+Presentation slides and raw incident traces are distributed separately. They
+are not needed for the public reference example or the offline recovery path.
 
-The fresh bounded run omits signed reasoning, the old answer, system prompt,
-and reviewed expected response from model input. It exposes no new operational
-tools, prints input and prompt identities, and reports native `Equals` and the
-independent exact-action result. Exit `0` is a completed match, `1` a completed
-wrong action, and `2` incomplete input, model, or evaluator output. See the
-[native denial walkthrough](ref-arch/examples/live-denial/README.md) for the
-trace contract, prompt comparison, and cloud-scoring command.
+## License
 
-For a published AgentCore scenario, the [reference walkthrough](ref-arch/README.md)
-also scores the matching original trace with `Builtin.Correctness` and keeps
-that managed judgment separate from the deterministic action result.
-
-Use the [adaptation guide](docs/adapt-evaluations.md) to replace the synthetic
-pair with your reviewed task, trace, and expectation. Full qualification and
-protected publication require additional private cases, telemetry, and AWS
-access; they are not part of the credential-free example.
-
-## Talk and implementation
-
-- [Reference architecture](ref-arch/README.md)
-- [Adapt an evaluation](docs/adapt-evaluations.md)
-- [Presenter preparation](docs/preparation.md)
-- [Root CI workflow](.github/workflows/public-example.yml)
-- [License](LICENSE)
+See [LICENSE](LICENSE).

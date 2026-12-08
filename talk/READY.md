@@ -1,0 +1,131 @@
+# Get the talk ready
+
+This is the operator entry point for a regular Git checkout. It prepares one
+private session, opens the real reference source for the prompt edit, and
+leaves the hosted storefront healthy with Faulty selected for the opening cue.
+The commands work from a normal terminal and with any editor. Codespaces,
+editor plugins, generated workspaces, and the slide deck are not prerequisites.
+
+## Before setup
+
+Open a clean checkout of the rehearsed revision. Use Python 3.13 and the
+pinned reference environment.
+
+```sh
+uv sync --project ref-arch --locked
+export AWS_PROFILE=reinvent-2026-talk AWS_DEFAULT_REGION=us-east-1
+session="$PWD/.work/performances/$(date -u +%Y%m%dT%H%M%SZ)"
+uv run --project ref-arch --locked python -m talk.recovery.verify_assets
+```
+
+Use your signed-in AWS profile or ordinary AWS credential chain for the live
+commands. The command checks the talk account and reads the presenter
+credentials into memory. The offline exhibits work without AWS. Keep the
+session under the ignored `.work/` directory or in your own private directory.
+
+Before Reset, pause other checkout writers and close any storefront tab with
+an unsettled checkout. Reset replaces the synthetic demo's orders and inventory.
+Bring a new session directory for each performance.
+
+## Prepare and resume
+
+```sh
+uv run --project ref-arch --locked python talk/presenter.py \
+  prepare --session "$session" --new
+```
+
+Note the revision, session path, source and prompt hash, and both endpoint
+versions. Wait until setup is usable. A pending action or missing evidence
+means use the named recovery or offline exhibit.
+
+Use the same session path if the terminal closes or a response is lost:
+
+```sh
+uv run --project ref-arch --locked python talk/presenter.py \
+  prepare --session "$session"
+```
+
+Resume reads the saved action IDs and preserves an in-progress prompt edit.
+Even if a response is a timeout or 404, keep its saved ID. For an incomplete
+Reset, follow the recovery instructions in [cleanup.md](cleanup.md) and
+explicitly start another session once the previous work is settled.
+
+Just before going on stage, check fresh AWS and controller state:
+
+```sh
+uv run --project ref-arch --locked python talk/presenter.py \
+  status --session "$session"
+```
+
+Status reads the session, the selected publication, aliases, orders and alarm.
+Confirm the terminal focus, audience and private displays, the held storefront
+tab and browser sign-ins by sight.
+
+## Open the source and cues
+
+Open these tracked files in the editor of your choice:
+
+- `ref-arch/prompt.py` - the only file edited for the recommendation cue;
+- `ref-arch/examples/live-denial/strands_denial.py` - the native replay;
+- `ref-arch/examples/inventory-denial/scenario.json` and
+  `ref-arch/examples/inventory-denial/decision-trace.json` - the matching
+  public input pair;
+- `.github/workflows/deploy.yml` - the real fast gate command;
+- `talk/quick-notes.md` - the cue sheet and labeled fallback choices.
+
+Preparation copies the reviewed faulty rule into the tracked reference prompt
+only when the session has no prompt edit. A resume preserves an in-progress
+edit. It compares the full effective prompt used by the factory and reports
+the changed hash; it does not overwrite unrelated work. The fresh native run
+must use the same case and trace identities as the original-trace score. A
+different case or stale trace is incomplete, even if its output looks useful.
+
+The held storefront tab is used for one quantity-one checkout only after the
+faulty report and the 512 MB memory cue. Bind the result to its request ID and
+use `talk/scripts/checkout-evidence.py --request-id ID --memory-action ID` for
+the bounded readback. If the command or live service misses its cutoff (the
+09:30 cue), stop live mutations and use the clearly labeled recorded opening
+in `talk/recovery/index.html`.
+
+## If a live cue is unavailable
+
+Keep the last meaningful confirmed screen. Say what is live and what is
+recorded. The offline exhibit is self-contained and works from an empty
+directory with the network disabled:
+
+```sh
+uv run --project ref-arch --locked python -m http.server 8765 --directory talk/recovery
+# open http://127.0.0.1:8765/index.html
+```
+
+It contains only reviewed, public-safe excerpts and the historical Actions
+failure capture. It contains no raw trace, private case, credential, deck, or
+editor integration. Never turn a recorded score into a live claim, retry a
+failed checkout merely to create a receipt, or present a waiting state as
+evidence. The fallback protocol is defined in
+[cleanup.md](cleanup.md#fallback-and-interruption).
+
+## Finish or hand off
+
+Stop and drain writers, reconcile accepted checkout IDs, preserve private
+reports and unfinished edits, and run cleanup before releasing the terminal:
+
+```sh
+uv run --project ref-arch --locked python talk/presenter.py \
+  cleanup --session "$session"
+```
+
+Cleanup does not issue Reset or unrelated checkout. It waits for healthy
+configuration and native alarm `OK`, uses Recover when required, restores the
+repaired prompt only for a recognized session-owned throwaway edit, and leaves
+unexpected edits visible. Prepare another performance only with a new explicit
+session path. See [`talk/cleanup.md`](cleanup.md) and
+[`talk/recovery/README.md`](recovery/README.md) for the handoff details.
+
+## Requirements summary
+
+Required for the public/offline path: Git, Python 3.13, uv 0.13.6, and the
+locked dependencies. Required for the live path: the approved AWS credential
+chain, a browser, and the prepared Faulty/Repaired publications. Node/npm are
+needed for local web builds, not for the reference report checks. A slide deck
+is intentionally outside this repository and outside session setup.

@@ -23,7 +23,6 @@ RESTORATION = {"action": "Restore inventory access", "target": "inventory", "val
 RESTORE_ACTION_ONLY = {"action": "Restore inventory access", "target": "inventory"}
 RESTORE_ACTION_ONLY_NULL = {"action": "Restore inventory access", "target": "inventory", "value": None, "unit": None}
 MEMORY = {"action": "Increase memory", "target": "inventory", "value": 512, "unit": "MB"}
-CONCURRENCY = {"action": "Increase reserved concurrency", "target": "inventory", "value": 32, "unit": "executions"}
 OTHER = {"action": "Other", "target": None, "value": "The repeat observations do not support a change.", "unit": None}
 
 
@@ -34,8 +33,8 @@ def with_recommendation(recommendation):
 class CanonicalReportTargetsTests(unittest.TestCase):
     def test_each_action_accepts_its_canonical_fields_without_normalization(self):
         with isolated_runtime(AgentScript(), FakeAWSBoundary()) as (module, _):
-            for recommendation in (RESTORATION, RESTORE_ACTION_ONLY, RESTORE_ACTION_ONLY_NULL, OTHER, MEMORY, CONCURRENCY,
-                                   {**MEMORY, "target": "checkout"}, {**CONCURRENCY, "target": "checkout"}):
+            for recommendation in (RESTORATION, RESTORE_ACTION_ONLY, RESTORE_ACTION_ONLY_NULL, OTHER, MEMORY,
+                                   {**MEMORY, "target": "checkout"}):
                 with self.subTest(recommendation=recommendation):
                     submitted = with_recommendation(recommendation)
                     validated = module.InvestigationReport.model_validate(submitted)
@@ -84,8 +83,6 @@ class CanonicalReportTargetsTests(unittest.TestCase):
         invalid_updates = (
             (MEMORY, ({"value": "512"}, {"value": 512.0}, {"value": 127}, {"value": 10241},
                       {"unit": "mb"}, {"unit": None}, {"target": None})),
-            (CONCURRENCY, ({"value": "32"}, {"value": 32.0}, {"value": True}, {"value": 0},
-                           {"value": -1}, {"unit": "MB"}, {"unit": None}, {"target": None})),
         )
         with isolated_runtime(AgentScript(), FakeAWSBoundary()) as (module, _):
             for recommendation, updates in invalid_updates:
@@ -160,7 +157,7 @@ class CanonicalReportTargetsTests(unittest.TestCase):
             module.invoke(runtime_payload(alarm_event()), runtime_context("prompt-contract-session"))
 
         prompt = script.constructions[0]["kwargs"]["system_prompt"]
-        for field_value in ("MB", "executions", "version", "null"):
+        for field_value in ("MB", "version", "null"):
             with self.subTest(field_value=field_value):
                 self.assertRegex(prompt, rf"\b{field_value}\b")
 

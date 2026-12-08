@@ -10,12 +10,12 @@
     "npm": "11.19.1"
   },
   "workspaces": [
-    "app",
-    "controller",
-    "infrastructure"
+    "talk/app",
+    "talk/controller",
+    "talk/infrastructure"
   ],
   "scripts": {
-    "check": "node scripts/check.mjs",
+    "check": "node talk/scripts/check.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build --workspaces --if-present"
   },

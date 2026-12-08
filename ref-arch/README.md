@@ -104,7 +104,7 @@ optional and irrelevant to the action check.
 
 ## Adapt and qualify
 
-Use the [evaluation adaptation guide](../docs/adapt-evaluations.md) to replace
+Use the [evaluation adaptation guide](adapt-evaluations.md) to replace
 the synthetic task and trace with a reviewed pair. Keep the expected action in
 evaluator input, pass only the task and evidence history to the agent, and use
 new output paths for each run. The guide also describes the additional

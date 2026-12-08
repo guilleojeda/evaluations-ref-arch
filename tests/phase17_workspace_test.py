@@ -222,7 +222,7 @@ class S3WorkspaceAcceptance(unittest.TestCase):
             self.assertNotEqual(before["identity"][key], after["identity"][key])
 
     def test_prepared_repair_patch_applies_in_a_clean_workspace(self):
-        patch_file = ROOT / "agent" / "prompts" / "s3-repair.patch"
+        patch_file = ROOT / "talk" / "agent" / "prompts" / "s3-repair.patch"
         self.assertTrue(patch_file.is_file(), "prepared S3 repair patch is missing")
         checkout = self.root / "prepared-checkout"
         agent_source = materialize_faulty_source(

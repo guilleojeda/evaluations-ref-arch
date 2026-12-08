@@ -12,7 +12,7 @@ import {
   selectQualificationKey,
   validateReviewLocator,
   verifyCanonicalManifest,
-} from '../scripts/verify-talk-publication.ts';
+} from '../talk/scripts/verify-talk-publication.ts';
 
 const sourceRevision = 'a'.repeat(40);
 const artifactSha256 = 'b'.repeat(64);
@@ -100,7 +100,7 @@ function makeFixture() {
     branch: 'demo-deploy',
     gitTip: sourceRevision,
     githubTip: sourceRevision,
-    pointerPath: 'agent/qualification-input.json',
+    pointerPath: 'talk/agent/qualification-input.json',
     pointerSha256: '5'.repeat(64),
   };
   const approval = {
@@ -126,7 +126,7 @@ test('selects exactly one immutable qualification receipt', () => {
 });
 
 test('accepts both stock and carried pointer labels through parsePointer', () => {
-  const configured = JSON.parse(readFileSync(new URL('../agent/qualification-input.json', import.meta.url), 'utf8'));
+  const configured = pointer();
   assert.deepEqual(parsePointer(configured), configured);
   for (const purpose of [
     'Phase 20 reviewed private evaluation input handoff',
@@ -340,7 +340,7 @@ test('parses the real qualified v20 receipt, manifest, approval, and historical 
   };
   fixture.remote = {
     repository: 'guilleojeda/evaluations-ref-arch', branch: 'demo-deploy',
-    gitTip: actualSource, githubTip: actualSource, pointerPath: 'agent/qualification-input.json',
+    gitTip: actualSource, githubTip: actualSource, pointerPath: 'talk/agent/qualification-input.json',
     pointerSha256: '7b8786e22ded7cc43a30ee2584b8b22d6f884d0d1095b330fae0cd223fee2164',
   };
   fixture.approval = {
@@ -371,7 +371,7 @@ test('native publication verification keeps hosted defaults and accepts the stan
   };
 
   try {
-    const readiness = await import(`../controller/src/agent-readiness.ts?test=${randomUUID()}`);
+    const readiness = await import(`../talk/controller/src/agent-readiness.ts?test=${randomUUID()}`);
 
     await assert.rejects(
       () => readiness.verifyAgentPublication('repaired', { timeoutMs: 0 }),
@@ -400,7 +400,7 @@ test('native publication verification keeps hosted defaults and accepts the stan
 });
 
 test('the standalone CLI applies its independent deadline to native and direct S3 reads', () => {
-  const source = readFileSync(new URL('../scripts/verify-talk-publication.ts', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../talk/scripts/verify-talk-publication.ts', import.meta.url), 'utf8');
   assert.match(source, /const standaloneReadTimeoutMs = 30_000;/);
   assert.equal((source.match(/AbortSignal\.timeout\(standaloneReadTimeoutMs\)/g) ?? []).length, 2,
     'both direct S3 operations use the standalone deadline');

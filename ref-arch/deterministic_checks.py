@@ -178,12 +178,6 @@ def _recommendation_value_matches(candidate: Mapping[str, Any], expected: Mappin
         return False
     if action == "Other":
         return type(actual_value) is str and bool(actual_value.strip())
-    if action == "Increase reserved concurrency":
-        if not isinstance(expected_value, Mapping) or type(actual_value) is not int:
-            return False
-        lower = expected_value.get("greaterThan")
-        upper = expected_value.get("atMost")
-        return type(lower) is int and type(upper) is int and lower < actual_value <= upper
     return type(actual_value) is type(expected_value) and actual_value == expected_value
 
 

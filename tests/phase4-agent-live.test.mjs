@@ -8,7 +8,7 @@ const ALARM = 'arn:aws:cloudwatch:us-east-1:027224425948:alarm:IncidentTriageDem
 const MODEL = 'us.anthropic.claude-opus-5-5';
 const SHA = /^[0-9a-f]{40}$/i;
 const DIGEST = /^[0-9a-f]{64}$/i;
-const ACTIONS = ['Increase reserved concurrency', 'Increase memory', 'Restore inventory access', 'Other'];
+const ACTIONS = ['Increase memory', 'Restore inventory access', 'Other'];
 
 function required(name) {
   const value = process.env[name];

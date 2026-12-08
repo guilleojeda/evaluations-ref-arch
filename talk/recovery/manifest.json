@@ -1,0 +1,26 @@
+{
+  "format": "talk-recovery-assets.v1",
+  "source": {
+    "bucket": "cdk-evaltalk-assets-027224425948-us-east-1",
+    "key": "talk-sessions/phase22/performance-kit/presenter-runbook.zip",
+    "versionId": "hoib0GLDUu4IEa5tQeAvIvD1bAB_3Fov",
+    "sha256": "a0d4948624449683439aa2470b813f5acbee4ec8dfc70decc53a05f41065ddaa",
+    "bytes": 4082145
+  },
+  "members": [
+    {
+      "path": "github-actions-run-384.jpg",
+      "archivePrefix": "docs",
+      "archiveMember": "talk-recovery/github-actions-run-384.jpg",
+      "sha256": "5c8b38813e159de860005c1ae112c3efd3bcc9d009da729ff52e1e4e25dbe28f",
+      "bytes": 32620,
+      "classification": "reviewed-public-safe-screen-capture"
+    }
+  ],
+  "policy": {
+    "rawPrivateEvidenceTracked": false,
+    "deckTracked": false,
+    "networkRequired": false,
+    "sourceMustBeReadBackByVersion": true
+  }
+}

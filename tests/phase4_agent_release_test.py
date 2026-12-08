@@ -17,13 +17,13 @@ class ReleaseTests(unittest.TestCase):
 
     def test_obsolete_native_finalizer_is_removed_and_release_shell_does_not_write_endpoint(self):
         root = Path(__file__).parents[1]
-        self.assertFalse((root / "scripts/finalize-agent.py").exists())
-        deploy = (root / "scripts/deploy-agent.sh").read_text()
+        self.assertFalse((root / "talk/scripts/finalize-agent.py").exists())
+        deploy = (root / "talk/scripts/deploy-agent.sh").read_text()
         self.assertNotIn("finalize-agent.py", deploy)
         self.assertNotRegex(deploy, r"(?:update|create|delete)_agent_runtime_endpoint")
 
     def test_ordinary_release_carries_publisher_tuple_as_parameters(self):
-        deploy = (Path(__file__).parents[1] / "scripts/deploy-agent.sh").read_text()
+        deploy = (Path(__file__).parents[1] / "talk/scripts/deploy-agent.sh").read_text()
         for parameter in ("PublishedVersion", "PublishedCodeRevision", "PublishedArtifactDigest"):
             self.assertIn(parameter, deploy)
         for parameter in ("PublishedRuntimeAssetBucket", "PublishedRuntimeAssetKey", "PublishedRuntimeCodeRevision", "PublishedRuntimeArtifactDigest", "PublishedRuntimeBootstrapEnabled"):
@@ -32,7 +32,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("list-stack-resources", deploy)
 
     def test_ordinary_release_requires_strong_publication_and_native_tuple_readback(self):
-        deploy = (Path(__file__).parents[1] / "scripts/deploy-agent.sh").read_text()
+        deploy = (Path(__file__).parents[1] / "talk/scripts/deploy-agent.sh").read_text()
         for token in (
             "dynamodb get-item",
             "--consistent-read",
@@ -51,7 +51,7 @@ class ReleaseTests(unittest.TestCase):
     def test_ordinary_shell_reconciles_fresh_and_stale_same_revision_states(self):
         """Exercise the release shell with executable fake AWS/CDK transports."""
         root = Path(__file__).parents[1]
-        deploy_source = (root / "scripts/deploy-agent.sh").read_text()
+        deploy_source = (root / "talk/scripts/deploy-agent.sh").read_text()
         sha = "a" * 40
         runtime_id = "IncidentTriageDemoAgent-Test123456"
         runtime_arn = f"arn:aws:bedrock-agentcore:us-east-1:027224425948:runtime/{runtime_id}"
@@ -161,8 +161,9 @@ class ReleaseTests(unittest.TestCase):
                 (fixture / ".artifacts/agent/cdk").mkdir(parents=True)
                 (fixture / "node_modules/.bin").mkdir(parents=True)
                 (fixture / "bin").mkdir()
-                (fixture / "scripts/deploy-agent.sh").write_text(deploy_source)
-                (fixture / "scripts/deploy-agent.sh").chmod(0o755)
+                (fixture / "talk/scripts/deploy-agent.sh").parent.mkdir(parents=True)
+                (fixture / "talk/scripts/deploy-agent.sh").write_text(deploy_source)
+                (fixture / "talk/scripts/deploy-agent.sh").chmod(0o755)
                 (fixture / ".artifacts/agent/cdk/manifest.json").write_text(json.dumps({"artifacts": {"IncidentTriageDemoAgent": {"properties": {"templateFile": "template.json"}}}}))
                 (fixture / ".artifacts/agent/cdk/template.json").write_text("{}")
                 (fixture / ".artifacts/agent/cdk/IncidentTriageDemoAgent.assets.json").write_text(json.dumps({"files": {"runtime": {"displayName": "RuntimeZip"}}}))
@@ -252,7 +253,7 @@ class ReleaseTests(unittest.TestCase):
                         "PHASE20_FIXED_RUNTIME_REVISION": bootstrap_revision,
                         "PHASE20_FIXED_RUNTIME_SHA256": bootstrap_digest,
                     })
-                result = subprocess.run(["bash", "scripts/deploy-agent.sh"], cwd=fixture, env=environment, text=True, capture_output=True, timeout=30)
+                result = subprocess.run(["bash", "talk/scripts/deploy-agent.sh"], cwd=fixture, env=environment, text=True, capture_output=True, timeout=30)
                 return result, json.loads(state_path.read_text())
 
         fresh_result, fresh_state = run_fixture("fresh")
@@ -296,7 +297,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("checked adapter-code authority", mismatch_result.stderr)
 
     def test_cutover_helper_has_only_prepare_and_execute_plan_operations(self):
-        helper = (Path(__file__).parents[1] / "scripts/retire-agent-endpoint.py").read_text()
+        helper = (Path(__file__).parents[1] / "talk/scripts/retire-agent-endpoint.py").read_text()
         self.assertIn('choices=("prepare", "execute")', helper)
         self.assertIn("--reference-cutover", helper)
         self.assertIn("already_detached", helper)
@@ -310,13 +311,13 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("native faulty endpoint remains visible", helper)
 
     def test_same_revision_retry_only_skips_after_preservation_parameters_exist(self):
-        deploy = (Path(__file__).parents[1] / "scripts/deploy-agent.sh").read_text()
+        deploy = (Path(__file__).parents[1] / "talk/scripts/deploy-agent.sh").read_text()
         self.assertIn("stack_has_parameter PublishedVersion", deploy)
         self.assertIn("stack_has_parameter PublishedRuntimeBootstrapEnabled", deploy)
 
     def test_cutover_accepts_resolved_use_previous_values_and_serializes_native_dates(self):
         root = Path(__file__).parents[1]
-        spec = importlib.util.spec_from_file_location("phase19_retire_agent_endpoint", root / "scripts/retire-agent-endpoint.py")
+        spec = importlib.util.spec_from_file_location("phase19_retire_agent_endpoint", root / "talk/scripts/retire-agent-endpoint.py")
         self.assertIsNotNone(spec)
         self.assertIsNotNone(spec.loader)
         module = importlib.util.module_from_spec(spec)
@@ -361,7 +362,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_cutover_waits_for_native_endpoint_deletion_propagation(self):
         root = Path(__file__).parents[1]
-        spec = importlib.util.spec_from_file_location("phase19_retire_agent_endpoint", root / "scripts/retire-agent-endpoint.py")
+        spec = importlib.util.spec_from_file_location("phase19_retire_agent_endpoint", root / "talk/scripts/retire-agent-endpoint.py")
         self.assertIsNotNone(spec)
         self.assertIsNotNone(spec.loader)
         module = importlib.util.module_from_spec(spec)
@@ -392,11 +393,11 @@ class ReleaseTemplateTests(unittest.TestCase):
     def agent_policy():
         class Loader(yaml.SafeLoader): pass
         Loader.add_multi_constructor("!", lambda loader, tag, node: {tag: loader.construct_scalar(node)})
-        template = yaml.load((Path(__file__).parents[1] / "infrastructure/bootstrap/phase0-cfn-execution-policy.yaml").read_text(), Loader=Loader)
+        template = yaml.load((Path(__file__).parents[1] / "talk/infrastructure/bootstrap/phase0-cfn-execution-policy.yaml").read_text(), Loader=Loader)
         return template["Resources"]["IncidentTriageDemoAgentCfnExecution"]["Properties"]["PolicyDocument"]
 
     def test_deploy_guard_decrypts_only_inventory_and_adapter_environment_contexts(self):
-        template = yaml.safe_load((Path(__file__).parents[1] / "infrastructure/bootstrap/github-iam.yaml").read_text())
+        template = yaml.safe_load((Path(__file__).parents[1] / "talk/infrastructure/bootstrap/github-iam.yaml").read_text())
         guard = template["Resources"]["DedicatedCdkDeployRolePhase0Guard"]["Properties"]
         self.assertEqual([{"Fn::Sub": "cdk-evaltalk-deploy-role-${AWS::AccountId}-${AWS::Region}"}], guard["Roles"])
         statements = {statement["Sid"]: statement for statement in guard["PolicyDocument"]["Statement"]}
@@ -462,7 +463,7 @@ class ReleaseTemplateTests(unittest.TestCase):
         self.assertEqual({"sts:AssumeRole"}, {statement["Action"] for policy in oidc for statement in policy["PolicyDocument"]["Statement"]})
 
     def test_phase19_publisher_managed_policy_preserves_scope_and_fits_iam_quotas(self):
-        template = yaml.safe_load((Path(__file__).parents[1] / "infrastructure/bootstrap/github-iam.yaml").read_text())
+        template = yaml.safe_load((Path(__file__).parents[1] / "talk/infrastructure/bootstrap/github-iam.yaml").read_text())
         resources = template["Resources"]
         guard = resources["DedicatedCdkDeployRolePhase0Guard"]
         managed = resources["Phase19PublisherPermissions"]
@@ -557,7 +558,7 @@ class ReleaseTemplateTests(unittest.TestCase):
         self.assertLessEqual(managed_size, 6144, f"Phase 19 managed policy uses {managed_size}/6144 characters")
 
     def test_adapter_encrypt_requires_exact_lambda_key_function_context_and_service(self):
-        template = yaml.safe_load((Path(__file__).parents[1] / "infrastructure/bootstrap/github-iam.yaml").read_text())
+        template = yaml.safe_load((Path(__file__).parents[1] / "talk/infrastructure/bootstrap/github-iam.yaml").read_text())
         statements = template["Resources"]["DedicatedCdkDeployRolePhase0Guard"]["Properties"]["PolicyDocument"]["Statement"]
         indexed = {statement["Sid"]: statement for statement in statements}
         actions = indexed["DenyNonAppDeploymentActions"]["NotAction"]
@@ -667,7 +668,7 @@ class ReleaseTemplateTests(unittest.TestCase):
 
     def test_bootstrap_templates_do_not_use_cloudformation_forbidden_yaml_aliases(self):
         for name in ["github-iam.yaml", "phase0-cfn-execution-policy.yaml"]:
-            path = Path(__file__).parents[1] / "infrastructure/bootstrap" / name
+            path = Path(__file__).parents[1] / "talk/infrastructure/bootstrap" / name
             with self.subTest(template=name):
                 aliases = [token for token in yaml.scan(path.read_text()) if isinstance(token, (yaml.tokens.AnchorToken, yaml.tokens.AliasToken))]
                 self.assertEqual([], aliases, "CloudFormation rejects YAML aliases even when a YAML linter accepts them")

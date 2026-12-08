@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const workflow = readFileSync(new URL('../.github/workflows/deploy.yml', import.meta.url), 'utf8');
-const deployAgent = readFileSync(new URL('../scripts/deploy-agent.sh', import.meta.url), 'utf8');
+const deployAgent = readFileSync(new URL('../talk/scripts/deploy-agent.sh', import.meta.url), 'utf8');
 const appTemplatePath = new URL('../.artifacts/app/cdk/IncidentTriageDemoApp.template.json', import.meta.url);
 const agentTemplatePath = new URL('../.artifacts/agent/cdk/IncidentTriageDemoAgent.template.json', import.meta.url);
 

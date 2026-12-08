@@ -43,11 +43,11 @@ class BindingReleaseTests(unittest.TestCase):
     def run_script(self, component, change_binding, already_bound=False, *, rotation=None):
         with tempfile.TemporaryDirectory(prefix="phase4-bindings-") as directory:
             root = Path(directory)
-            (root/'bin').mkdir(); (root/'scripts').mkdir(); (root/'node_modules/.bin').mkdir(parents=True)
+            (root/'bin').mkdir(); (root/'talk/scripts').mkdir(parents=True); (root/'node_modules/.bin').mkdir(parents=True)
             for name in ['check-retained-change-set.mjs', f'check-{component}-change-set.mjs']:
-                shutil.copy(ROOT/'scripts'/name, root/'scripts'/name)
-            (root/'scripts/affected-stacks.mjs').write_text("console.log('[]');\n")
-            (root/'scripts/prepare-inventory-versions.mjs').write_text("""import { appendFileSync } from 'node:fs';
+                shutil.copy(ROOT/'talk/scripts'/name, root/'talk/scripts'/name)
+            (root/'talk/scripts/affected-stacks.mjs').write_text("console.log('[]');\n")
+            (root/'talk/scripts/prepare-inventory-versions.mjs').write_text("""import { appendFileSync } from 'node:fs';
 const args = process.argv.slice(2);
 appendFileSync(`${process.env.FIXTURE_ROOT}/preparer-args.jsonl`, `${JSON.stringify(args)}\\n`);
 const memoryIndex = args.indexOf('--supported-memory-mb');
@@ -92,7 +92,8 @@ if (memoryIndex < 0 || args[memoryIndex + 1] !== '256,512') process.exitCode = 1
                 env['APP_PRESENTER_DIGEST'] = rotation.get('digest', TEST_DIGEST)
                 env['APP_ROTATION_FROM_GENERATION'] = rotation.get('from', 'initial')
                 env['APP_ROTATION_TO_GENERATION'] = rotation.get('to', 'rotation-fixture-next')
-            result=subprocess.run(['bash',str(ROOT/f'scripts/deploy-{component}.sh')],cwd=root,env=env,text=True,capture_output=True,timeout=15)
+            shutil.copy(ROOT/f'talk/scripts/deploy-{component}.sh', root/f'talk/scripts/deploy-{component}.sh')
+            result=subprocess.run(['bash',str(root/f'talk/scripts/deploy-{component}.sh')],cwd=root,env=env,text=True,capture_output=True,timeout=15)
             calls=[json.loads(line) for line in (root/'aws-calls.jsonl').read_text().splitlines()]
             executions=[call for call in calls if call[:2]==['cloudformation','execute-change-set']]
             if rotation:

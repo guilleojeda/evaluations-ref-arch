@@ -11,8 +11,8 @@ const endpointArn = (name) => `${runtimeArn}/runtime-endpoint/${name}`;
 const controllerTableArn = `arn:aws:dynamodb:${region}:${account}:table/IncidentTriageDemoControllerRun`;
 const agentTemplatePath = new URL('../.artifacts/agent/cdk/IncidentTriageDemoAgent.template.json', import.meta.url);
 const controllerTemplatePath = new URL('../.artifacts/controller/cdk/IncidentTriageDemoController.template.json', import.meta.url);
-const cfnExecutionPath = new URL('../infrastructure/bootstrap/phase0-cfn-execution-policy.yaml', import.meta.url);
-const githubIamPath = new URL('../infrastructure/bootstrap/github-iam.yaml', import.meta.url);
+const cfnExecutionPath = new URL('../talk/infrastructure/bootstrap/phase0-cfn-execution-policy.yaml', import.meta.url);
+const githubIamPath = new URL('../talk/infrastructure/bootstrap/github-iam.yaml', import.meta.url);
 
 // Reuse the YAML parser shipped with the repository's pinned aws-cdk-lib.
 const require = createRequire(import.meta.url);

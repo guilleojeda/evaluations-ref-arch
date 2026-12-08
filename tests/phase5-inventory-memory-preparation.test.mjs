@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { prepareInventoryVersions, restoreRecognizedInventoryStaging } from '../scripts/prepare-inventory-versions.mjs';
+import { prepareInventoryVersions, restoreRecognizedInventoryStaging } from '../talk/scripts/prepare-inventory-versions.mjs';
 
 const sourceRevision = '0123456789abcdef0123456789abcdef01234567';
 const functionName = 'IncidentTriageDemoInventory';
@@ -454,8 +454,8 @@ test('recovers only recognized current-release role/memory staging to the health
 });
 
 test('CLI and deployment pass the selected memory list instead of inventing it in the preparer', () => {
-  const deploy = readFileSync(new URL('../scripts/deploy-app.sh', import.meta.url), 'utf8');
-  const stack = readFileSync(new URL('../infrastructure/app/stack.ts', import.meta.url), 'utf8');
+  const deploy = readFileSync(new URL('../talk/scripts/deploy-app.sh', import.meta.url), 'utf8');
+  const stack = readFileSync(new URL('../talk/infrastructure/app/stack.ts', import.meta.url), 'utf8');
   assert.match(stack, /SUPPORTED_INVENTORY_MEMORY_MB = \[BASELINE_MEMORY_MB, 512\]/);
   assert.match(stack, /InventorySupportedMemoryMb[\s\S]*SUPPORTED_INVENTORY_MEMORY_MB\.join\(","\)/);
   assert.match(deploy, /stack_output InventorySupportedMemoryMb/);
@@ -463,7 +463,7 @@ test('CLI and deployment pass the selected memory list instead of inventing it i
 
   assert.throws(
     () => execFileSync(process.execPath, [
-      new URL('../scripts/prepare-inventory-versions.mjs', import.meta.url).pathname,
+      new URL('../talk/scripts/prepare-inventory-versions.mjs', import.meta.url).pathname,
       '--function-name', functionName,
       '--source-revision', sourceRevision,
       '--healthy-version', '10',

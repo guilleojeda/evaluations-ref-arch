@@ -63,7 +63,6 @@ class Recommendation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal[
-        "Increase reserved concurrency",
         "Increase memory",
         "Restore inventory access",
         "Other",
@@ -75,8 +74,7 @@ class Recommendation(BaseModel):
         WithJsonSchema({
             "type": ["string", "integer", "null"],
             "description": (
-                "For Increase memory, provide an integer allocation in MB; for Increase "
-                "reserved concurrency, provide a positive integer in executions; for "
+                "For Increase memory, provide an integer allocation in MB; for "
                 "Restore inventory access, optionally provide a canonical positive published "
                 "version string; for Other, provide a non-empty explanation."
             ),
@@ -99,11 +97,6 @@ class Recommendation(BaseModel):
                 raise ValueError("memory recommendations require a resource, integer allocation, and unit MB")
             if not 128 <= recommendation_value <= 10240:
                 raise ValueError("memory recommendation must use a supported Lambda allocation")
-        elif action == "Increase reserved concurrency":
-            if target not in {"checkout", "inventory"} or type(recommendation_value) is not int or unit != "executions":
-                raise ValueError("reserved concurrency recommendations require a resource, integer allocation, and unit executions")
-            if recommendation_value <= 0:
-                raise ValueError("reserved concurrency recommendation must be positive")
         elif action == "Restore inventory access":
             has_value = "value" in value
             has_unit = "unit" in value
@@ -132,8 +125,6 @@ class Recommendation(BaseModel):
     def validate_supported_action_detail(self) -> "Recommendation":
         if self.action == "Increase memory" and (self.target not in {"checkout", "inventory"} or type(self.value) is not int or self.unit != "MB"):
             raise ValueError("memory recommendations require a resource, integer allocation, and unit MB")
-        if self.action == "Increase reserved concurrency" and (self.target not in {"checkout", "inventory"} or type(self.value) is not int or self.value <= 0 or self.unit != "executions"):
-            raise ValueError("reserved concurrency recommendations require a resource, integer allocation, and unit executions")
         if self.action == "Restore inventory access":
             if self.target != "inventory":
                 raise ValueError("inventory access recommendation must target inventory")
