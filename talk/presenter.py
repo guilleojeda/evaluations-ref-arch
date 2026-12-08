@@ -269,12 +269,17 @@ def resolve_hosted_inputs(
         boundary = hosted_aws.build_boundary(profile=profile, region=region)
         origins = boundary.origins()
         controller_transport, app_transport = boundary.transports(timeout=http_timeout)
-        publications = boundary.publications()
         native_publications = boundary.native_publications()
+        publications = {
+            candidate: row["publication"]
+            for candidate, row in native_publications["candidates"].items()
+        }
         native = boundary.native_baseline(
             allow_unhealthy=operation in {"prepare", "cleanup"}
         )
         evaluator = boundary.evaluator(publications["repaired"])
+        if not evaluator:
+            _fail("repaired publication does not identify the active Opus evaluator")
         value = {
             "account": hosted_aws.ACCOUNT_ID,
             "region": hosted_aws.REGION,
@@ -343,6 +348,8 @@ def _load_session(
     state = _load_json(state_path, "saved presenter session")
     if state.get("schema") != SESSION_SCHEMA or state.get("sessionPath") != str(path):
         _fail("saved session identity does not match --session")
+    if state.get("checkoutPath") != str(root):
+        _fail("saved session belongs to a different checkout; use its original checkout")
     if require_current_revision:
         current = checkout_revision(root)
         if state.get("checkoutRevision") != current:
@@ -406,6 +413,7 @@ def _preflight(
         region=region,
         require_writes=True,
         operation="prepare",
+        http_timeout=args.http_timeout,
     )
     account = str(inputs["account"])
     revision = checkout_revision(root)
@@ -468,6 +476,7 @@ def _execute_prepare(args: argparse.Namespace, root: Path, session: Path) -> dic
             region=EXPECTED_REGION,
             require_writes=True,
             operation="prepare",
+            http_timeout=args.http_timeout,
         )
         publications = validate_publications(
             inputs["publications"], account=EXPECTED_ACCOUNT, region=EXPECTED_REGION
@@ -524,6 +533,17 @@ def _execute_prepare(args: argparse.Namespace, root: Path, session: Path) -> dic
         metadata["operations"] = _load_json(preparation, "preparation record").get("operations", {})
     metadata["status"] = result.get("status", "prepared")
     _write_json(session / SESSION_FILE, metadata)
+    result.update({
+        "session": str(session),
+        "checkoutRevision": metadata.get("checkoutRevision"),
+        "endpoints": metadata.get("endpoints"),
+        "files": metadata.get("files"),
+        "modelId": metadata.get("modelId"),
+        "prompt": metadata.get("prompt"),
+        "publications": publications,
+        "nativePreflight": native,
+        "evaluator": inputs.get("evaluator"),
+    })
     return result
 
 
@@ -535,9 +555,12 @@ def _status(args: argparse.Namespace, root: Path, session: Path) -> dict[str, An
     result: dict[str, Any] = {
         "status": state.get("status", "unknown"),
         "session": str(session),
+        "record": str(session / hosted.STATE_FILE),
         "checkoutRevision": state.get("checkoutRevision"),
         "endpoints": state.get("endpoints"),
         "prompt": prompt_identity(prompt_path(root)),
+        "files": state.get("files"),
+        "modelId": state.get("modelId"),
         "operations": {
             name: row.get("actionId")
             for name, row in operations.items()
@@ -551,6 +574,7 @@ def _status(args: argparse.Namespace, root: Path, session: Path) -> dict[str, An
         region=EXPECTED_REGION,
         require_writes=False,
         operation="status",
+        http_timeout=args.http_timeout,
     )
     publications = validate_publications(
         inputs["publications"], account=EXPECTED_ACCOUNT, region=EXPECTED_REGION
@@ -612,6 +636,7 @@ def _cleanup(args: argparse.Namespace, root: Path, session: Path) -> dict[str, A
         region=EXPECTED_REGION,
         require_writes=False,
         operation="cleanup",
+        http_timeout=args.http_timeout,
     )
     publications = validate_publications(
         inputs["publications"], account=EXPECTED_ACCOUNT, region=EXPECTED_REGION
@@ -727,6 +752,12 @@ def _cleanup(args: argparse.Namespace, root: Path, session: Path) -> dict[str, A
     return {
         "status": "cleaned",
         "session": str(session),
+        "record": str(session / hosted.STATE_FILE),
+        "checkoutRevision": state.get("checkoutRevision"),
+        "endpoints": state.get("endpoints"),
+        "files": state.get("files"),
+        "modelId": state.get("modelId"),
+        "prompt": prompt_identity(prompt_path(root)),
         "promptCleanup": prompt_cleanup,
         "checks": {"healthyFinalReadback": True, "faultySelection": True},
         "native": hosted.scrub(native_final),
@@ -739,27 +770,10 @@ def _cleanup(args: argparse.Namespace, root: Path, session: Path) -> dict[str, A
     }
 
 
-def _cue_native(value: Any) -> dict[str, Any] | None:
+def _cue_native(value: Any) -> dict[str, Any]:
     if not isinstance(value, Mapping):
-        return None
-    result: dict[str, Any] = {
-        key: value[key]
-        for key in ("schema", "observedAt", "account", "region", "readOnly")
-        if key in value
-    }
-    alarm = value.get("alarm")
-    if isinstance(alarm, Mapping):
-        result["alarm"] = {
-            key: alarm[key]
-            for key in (
-                "AlarmName",
-                "StateValue",
-                "StateUpdatedTimestamp",
-                "StateTransitionedTimestamp",
-                "ActionsEnabled",
-            )
-            if key in alarm
-        }
+        return {}
+    result: dict[str, Any] = {}
     business = value.get("business")
     if isinstance(business, Mapping):
         inventory = business.get("inventory")
@@ -771,78 +785,49 @@ def _cue_native(value: Any) -> dict[str, Any] | None:
             }
         orders = business.get("orders")
         if isinstance(orders, list):
-            result["orders"] = [
-                {
-                    key: row[key]
-                    for key in ("checkoutId", "status", "sku", "quantity", "productVersion")
-                    if isinstance(row, Mapping) and key in row
-                }
-                for row in orders[:32]
-                if isinstance(row, Mapping)
+            result["orderIds"] = [
+                row["checkoutId"]
+                for row in orders
+                if isinstance(row, Mapping) and isinstance(row.get("checkoutId"), str)
             ]
-        if "orderCount" in business:
-            result["orderCount"] = business["orderCount"]
+        result["orderCount"] = business.get("orderCount", len(result.get("orderIds", [])))
     controller = value.get("controller")
     if isinstance(controller, Mapping):
         state = controller.get("state")
         if isinstance(state, Mapping):
-            result["controller"] = {
-                key: state[key]
-                for key in ("runId", "resetRequired", "latestStock", "latestStockAt")
-                if key in state
-            }
+            result["runId"] = state.get("runId")
+            result["latestStock"] = state.get("latestStock")
         selection = controller.get("selection")
         if isinstance(selection, Mapping):
             result["selection"] = {
                 key: selection[key]
-                for key in ("candidateId", "endpointName", "runtimeVersion", "endpointArn")
+                for key in ("candidateId", "runtimeVersion", "endpointArn")
                 if key in selection
             }
-    app = value.get("app")
-    if isinstance(app, Mapping):
-        result["app"] = {}
-        for component in ("inventory", "checkout"):
-            row = app.get(component)
-            if isinstance(row, Mapping):
-                result["app"][component] = {
-                    key: row[key]
-                    for key in (
-                        "functionName",
-                        "alias",
-                        "reservedConcurrency",
-                        "routing",
-                    )
-                    if key in row
-                }
-                config = row.get("configuration")
-                if isinstance(config, Mapping):
-                    result["app"][component]["configuration"] = {
-                        key: config[key]
-                        for key in ("MemorySize", "Version", "CodeSha256")
-                        if key in config
-                    }
+    alarm = value.get("alarm")
+    if isinstance(alarm, Mapping):
+        result["alarm"] = {
+            key: alarm[key]
+            for key in ("StateValue", "StateUpdatedTimestamp", "StateTransitionedTimestamp")
+            if key in alarm
+        }
     return result
 
 
 def _cue_publications(value: Any) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        return {}
     result: dict[str, Any] = {}
+    if not isinstance(value, Mapping):
+        return result
     for candidate in ("faulty", "repaired"):
         row = value.get(candidate)
         if isinstance(row, Mapping):
             result[candidate] = {
                 key: row[key]
                 for key in (
-                    "candidateId",
-                    "endpointName",
                     "endpointArn",
-                    "runtimeArn",
                     "runtimeVersion",
-                    "artifactVersionId",
                     "sourceRevision",
                     "promptSha256",
-                    "reviewRunId",
                     "reviewManifestSha256",
                 )
                 if key in row
@@ -863,7 +848,6 @@ def cue_summary(value: Mapping[str, Any]) -> dict[str, Any]:
         "checkoutRevision",
         "endpoints",
         "prompt",
-        "promptArm",
         "files",
         "modelId",
         "evaluator",
@@ -875,20 +859,20 @@ def cue_summary(value: Mapping[str, Any]) -> dict[str, Any]:
             result[key] = value[key]
     if "publications" in value:
         result["publications"] = _cue_publications(value["publications"])
-    for key in ("native", "nativePreflight", "nativeFinal"):
+    for key in ("native", "nativePreflight", "nativeFinal", "nativeAlarm"):
         if key in value:
-            projected = _cue_native(value[key])
-            if projected is not None:
-                result[key] = projected
-    if "nativeAlarm" in value:
-        result["nativeAlarm"] = _cue_native(value["nativeAlarm"]) or value["nativeAlarm"]
-    observation = value.get("observation")
-    if isinstance(observation, Mapping):
-        result["observation"] = {
-            key: observation[key]
-            for key in ("state", "alarm", "selected", "investigations", "app")
-            if key in observation
+            result[key] = _cue_native(value[key])
+    live = value.get("live")
+    if isinstance(live, Mapping):
+        result["live"] = {
+            key: live[key]
+            for key in ("checks", "witness")
+            if key in live
         }
+        if "native" in live:
+            result["live"]["native"] = _cue_native(live["native"])
+        if "nativeAlarm" in live:
+            result["live"]["nativeAlarm"] = _cue_native(live["nativeAlarm"])
     actions = value.get("actions")
     if isinstance(actions, Mapping):
         result["actions"] = {
@@ -931,7 +915,7 @@ def main(argv: list[str] | None = None) -> int:
             result = _status(args, root, session)
         else:
             result = _cleanup(args, root, session)
-        print(json.dumps(hosted.scrub(result), indent=2, sort_keys=True))
+        print(json.dumps(cue_summary(result), indent=2, sort_keys=True))
         return 0
     except (PresenterError, hosted.PreparationError, OSError, ValueError) as error:
         print(f"presenter: {error}", file=sys.stderr)
