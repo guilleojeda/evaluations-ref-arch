@@ -97,7 +97,7 @@ recommendation to the result receipt. Exit status is:
 - `2` for an input, model, or evaluator result that is incomplete.
 
 The model receives the alarm plus the public assistant and tool history before
-the original final choice, followed by a short final-decision cue. Signed
+the original final choice. Signed
 `reasoningContent`, the original answer, system prompt, and reviewed expected
 response are excluded. `NoNewReads.tools()` is empty, and a fresh provider and
 callback state are created for each invocation. Strands may use its bounded

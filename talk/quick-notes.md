@@ -25,7 +25,9 @@ cloud console, and private session files on the private display.
 
    A missing or late response is not a second checkout. Preserve the original
    request ID. At the 09:30 cue, or as soon as the bounded read misses its
-   cutoff, use the recorded opening fallback instead of waiting or retrying.
+   cutoff, mark the cue `PENDING`, stop live mutations, and preserve the
+   original request ID. Move on to material that does not depend on the result.
+   Return to the live cue after confirming the expected state.
 5. Show the trace reference from the report and the denied Inventory read. Use
    Recover only after the report and request evidence are saved. Confirm the
    alias, configuration, order count, and native alarm are healthy.
@@ -110,7 +112,8 @@ checkout. The repaired wording is:
 Run the identical native command once more, save the result under a new name,
 and show the changed effective prompt hash. The case, trace, model, and
 evidence history must remain the same. If the edit fails or both runs return
-the same verdict, show the recorded comparison and identify it as recorded.
+the same verdict, keep the live cue `PENDING` and identify the incomplete
+comparison. The recovery page has no recording to substitute for the live run.
 
 ## Repaired incident and CI result
 
@@ -130,16 +133,23 @@ version, or no version; the version is not the action verdict. Say that
 qualification and publication were skipped after the required gate failed. Do
 not claim the historical run proves the current checkout.
 
-## Fallback labels
+## Evidence labels
 
 - **Live** means the current request, report, trace, or readback was observed
   in this session.
-- **Recorded** means a saved result from an identified earlier run; keep the
-  label visible and name the source as historical.
+- **Historical #384 screenshot** means the actual Actions screenshot at run
+  #384 in [`recovery/index.html`](recovery/index.html). It is historical
+  evidence about that run, not the current checkout or workflow.
+- **Archived report still image** means only the private `opening-report.png`
+  installed from the manifest-bound archive. The manifest identifies its
+  result as “compact 512 MB readback” and identifies the source object version;
+  it does not provide a date. It is an image, not a recording or live evidence.
 - **Presenter rule** means an instruction, not evidence.
 - **Pending** means no conclusion is available yet. Stop writes and resume by
   the original action ID.
 
-Use [`recovery/index.html`](recovery/index.html) when a hosted service, browser
-tab, network, or Actions page is unavailable. It works without a deck, editor,
-repository checkout, credentials, or network.
+Use [`recovery/index.html`](recovery/index.html) only for the written recovery
+protocol and the historic #384 screenshot when a hosted service, browser,
+network, or Actions page is unavailable. It is not a recording and does not
+replace live parity. It works without a deck, editor, repository checkout,
+credentials, or network.

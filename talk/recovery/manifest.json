@@ -32,13 +32,12 @@
     "path": "opening-report.png",
     "sha256": "885b73421895c4bb77b4e9d7e28b28983f295477dfdeb107be5cc42a53f8c0cf",
     "bytes": 89510,
-    "classification": "private-reviewed-recorded-capture"
+    "classification": "private-reviewed-still-image"
   },
   "privateInstall": {
     "index": "index.html",
     "openingCapture": "opening-report.png",
-    "publicCapture": "github-actions-run-384.jpg",
-    "recordedQualifier": "Recorded"
+    "publicCapture": "github-actions-run-384.jpg"
   },
   "policy": {
     "rawPrivateEvidenceTracked": false,

@@ -73,9 +73,9 @@ the messages sent to the fresh model.
 
 The native example constructs the same agent used by the runtime. It passes the
 alarm and public assistant/tool history to one bounded invocation, while a
-provider with no tools prevents new operational reads. Each run creates fresh
-provider and callback state. It ends the replay with a short final-decision cue
-so the model writes the report instead of attempting another read. The expected
+provider with no tools prevents new operational reads. Keep the last recorded
+tool responses in the replay so the model has the evidence available at the
+decision. Each run creates fresh provider and callback state. The expected
 action goes only to native `Equals`.
 
 ```sh

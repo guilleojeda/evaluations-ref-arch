@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Talk recovery - offline exhibit</title>
+  <title>Talk recovery - offline reference</title>
   <style>
     :root { color-scheme: dark; --bg: #07111f; --panel: #0e1b2d; --line: #2b4868; --text: #eef5ff; --muted: #b0c1d7; --accent: #63dec4; --blue: #a7caff; }
     * { box-sizing: border-box; }
@@ -24,130 +24,83 @@
 </head>
 <body>
   <main>
-    <p class="label">Recorded offline exhibit</p>
+    <p class="label">Offline operator reference</p>
     <h1>Talk recovery</h1>
-    <p>This page is a self-contained fallback for a live presenter. It works
-      without a deck, editor integration, credentials, or network. Every item
-      below is labeled as recorded or a presenter rule.</p>
-    <div class="banner"><strong>Continuity rule:</strong> hold the last
-      meaningful confirmed screen. Never relabel recorded material as live,
-      retry a failed checkout to create a receipt, or turn an advisory result
-      into a release decision.</div>
+    <p>This page is a written recovery protocol. It works without a deck,
+      editor integration, credentials, or network. It contains no recording
+      and no current live evidence.</p>
+    <div class="banner"><strong>Live-evidence rule:</strong> hold the last
+      meaningful confirmed screen. If a cue is incomplete, say
+      <code>PENDING</code>, stop writes for that cue, and move to material that
+      can be shown independently.</div>
 
-    <h2>Opening fallback</h2>
+    <h2>When a live cue is incomplete</h2>
     <article>
-      <p class="label">Recorded result</p>
-      <h3>The memory change did not repair the denied read</h3>
-      <p>The earlier opening showed a checkout failure while Inventory access
-        remained denied. The structured recommendation, configuration evidence,
-        request result, and trace were shown as separate evidence. No additional
-        checkout is implied by this card.</p>
-      <pre>OPENING CHECKOUT - RECORDED SECOND-RUN EVIDENCE
-The faulty report's memory action was applied; the served denied Inventory remained denied.
-The single held-tab checkout returned HTTP 502 / INVENTORY_LOOKUP_FAILED.
-Strong business reads: orders 16 -> 16; stock 984 -> 984; no receipt was added.
-The controller's cached stock display was stale. The failed POST was not retried.</pre>
-      <p>Say: “This is recorded evidence from the prepared rehearsal. The live
-        request is unavailable, so I will not claim a fresh result.”</p>
+      <p class="label">Presenter rule</p>
+      <ol>
+        <li>Keep the last meaningful confirmed live screen visible.</li>
+        <li>State which report, request, trace, or readback is missing and say
+          <code>PENDING</code>.</li>
+        <li>Preserve the original action or request ID. Do not retry a checkout
+          or issue another mutation to create a result.</li>
+        <li>Return to the live cue only after confirming the expected state.</li>
+      </ol>
+      <p>There is no recording fallback. The written instructions below are
+        guidance, not evidence.</p>
     </article>
 
+    <h2>Evidence labels</h2>
     <article>
-      <p class="label">Recorded result</p>
-      <h3>Matched report and trace explain the denial</h3>
-      <pre>REPORT AND TRACE - RECORDED SECOND-RUN EVIDENCE
-The matched alarm transitioned to ALARM before the investigation completed.
-The faulty report recommended Increase memory for Inventory to 512 MB.
-The returned configuration showed the denied role at 256 MB and an explicit
-managed-policy Deny on dynamodb:GetItem.
-The targeted log response showed AccessDenied / GetItem for the Inventory lookup.</pre>
-      <p>Keep the report, configuration, log, and request cards separate. A
-        matching trace is evidence of this recorded run only.</p>
+      <p class="label">Live</p>
+      <p><strong>Live</strong> means the current request, report, trace, or
+        readback was observed in this session. Only live evidence can establish
+        current parity.</p>
+    </article>
+    <article>
+      <p class="label">Historical #384 screenshot</p>
+      <p>The image below is the actual historical Actions screenshot from run
+        #384. It is evidence about that run only, not about the current
+        checkout or workflow.</p>
+    </article>
+    <article>
+      <p class="label">Archived report still image - private only</p>
+      <p>The manifest identifies the optional private <code>opening-report.png</code>
+        as an “Actual opening report capture: compact 512 MB readback” and
+        names its source object version. The manifest provides no date. If the
+        image is installed in a private session, it remains an archived still
+        image - not a recording, live evidence, or a replacement for parity.
+        The tracked reference does not include it.</p>
+    </article>
+    <article>
+      <p class="label">Pending</p>
+      <p><strong>Pending</strong> means no conclusion is available. Stop
+        writes and resume by the original action ID.</p>
     </article>
 
-    <h2>Original-trace score and same-input comparison</h2>
+    <h2>Historical Actions screenshot - run #384</h2>
     <article>
-      <p class="label">Recorded result</p>
-      <h3>Formal action fails while the diagnosis is grounded</h3>
-      <pre>ORIGINAL TRACE - RECORDED FIXED-CASE SCORE
-Expected structured action: Restore inventory access.
-Actual structured action: Increase memory - inventory - 512 MB.
-Exact action: FAIL.
-Native AgentCore Builtin.Correctness: Incorrect 0.0.
-Recorded reason: the diagnosis identified the explicit IAM deny, but the formal
-recommendation would not repair the denied read.</pre>
-      <p>This is a score of an already generated report. It is not a fresh model
-        run and it is not release qualification.</p>
-    </article>
-
-    <article>
-      <p class="label">Recorded comparison</p>
-      <h3>One fixed input pair, faulty and repaired prompt executions</h3>
-      <pre>RECORDED STRANDS COMPARISON
-Shared input: one frozen denial case and its matching captured evidence.
-Model: US Claude Opus 5.5 for both executions.
-Faulty prompt: Increase memory for Inventory to 512 MB. Action check FAIL.
-Repaired prompt: Restore Inventory access. Action check PASS.</pre>
-      <p>These rows came from the earlier Strands action evaluator, which
-        also checked the named version. The current native example compares
-        the action and target. Show the recorded rows if the live comparison
-        is unavailable.</p>
-    </article>
-
-    <h2>Fast gate fallback</h2>
-    <article>
-      <p class="label">Recorded result</p>
-      <h3>The required exact-action check rejected the memory recommendation</h3>
-      <p>The expected action was restoring Inventory access. The actual action
-        was increasing memory. The required gate failed, so downstream
-        qualification and publication were skipped for that run.</p>
-      <p>The historical row displayed version 167 beside the expected restore
-        action and 512 MB beside the actual memory action. The current
-        action-only projection accepts a restore with version 167, another
-        version, or no version; the version does not change the action verdict.</p>
+      <p class="label">Historical evidence</p>
+      <h3>The fast-check rejection from that run</h3>
+      <p>The screenshot is retained because it is a verified, public-safe
+        capture of the actual historical run. It does not prove the current
+        checkout, current prompt, or a current workflow result.</p>
       <figure>
-        <img src="github-actions-run-384.jpg" alt="Recorded Actions screen showing an exact recommendation failure">
-        <figcaption>Historical Actions capture, retained for offline use. It is
+        <img src="github-actions-run-384.jpg" alt="Actual historic Actions screenshot from run #384 showing an exact recommendation failure">
+        <figcaption>Actual historical Actions screenshot from run #384. It is
           not evidence about the current checkout or a current workflow run.</figcaption>
       </figure>
-    </article>
-
-    <h2>Repaired incident and recovery receipt</h2>
-    <article>
-      <p class="label">Recorded result</p>
-      <h3>The repaired endpoint recommends the access remedy</h3>
-      <pre>REPAIRED REPORT - RECORDED SECOND-RUN EVIDENCE
-The fresh repaired investigation completed and recommended Restore inventory access.
-Its optional version identified the healthy same-memory release.
-This is a new incident and report, not a relabel of the opening fault.</pre>
-      <p>Show this only as a recorded result when the current endpoint or report
-        is unavailable. A version in the historical report does not change the
-        action-only expectation.</p>
-    </article>
-
-    <article>
-      <p class="label">Recorded result</p>
-      <h3>The recovery checkout is a separate settled receipt</h3>
-      <pre>RECOVERY RECEIPT - RECORDED SECOND-RUN EVIDENCE
-After Recover, a new checkout returned HTTP 201.
-The order was saved, quantity 1, total $12.99.
-The receipt is distinct from the earlier denied checkout; the failed POST was not retried.
-Final readback: alarm OK - traffic stopped - unresolved checkouts 0.</pre>
-      <p>Keep a recovery receipt separate from the failed request identity. A
-        later stock-refresh or browser display error does not undo a saved order.
-        The current session must use its own request ID and readback.</p>
     </article>
 
     <h2>Recovery handoff</h2>
     <article>
       <p class="label">Presenter rule</p>
-      <pre>1. Keep the last confirmed screen visible.
-2. Say whether each shown item is live, recorded, pending, or a presenter rule.
+      <pre>1. Keep the last confirmed live screen visible.
+2. Say which evidence is live, historical, archived, or pending.
 3. Preserve the original action/request ID when a response is lost.
 4. Resume by identity; never issue a duplicate mutation to demonstrate recovery.
 5. Use the normal cleanup command before starting another session.</pre>
     </article>
 
-    <p><a href="README.md">Asset and verification notes</a></p>
   </main>
 </body>
 </html>

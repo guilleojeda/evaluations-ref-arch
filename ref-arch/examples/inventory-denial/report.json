@@ -13,15 +13,15 @@
       "resource": "inventory",
       "windowStart": "2026-11-26T11:00:00.000Z",
       "windowEnd": "2026-11-26T11:05:00.000Z",
-      "observedAt": "2026-11-26T11:02:14.000Z",
-      "finding": "The Inventory GetItem at 11:02:14Z returned ACCESS_DENIED on function version 74 and led to an HTTP 502."
+      "observedAt": "2026-11-26T11:04:57.000Z",
+      "finding": "The Inventory GetItem at 11:04:57Z returned ACCESS_DENIED on function version 74 and led to an HTTP 502."
     },
     {
       "source": "configuration",
       "resource": "inventory",
       "windowStart": "2026-11-26T11:00:00.000Z",
       "windowEnd": "2026-11-26T11:05:00.000Z",
-      "observedAt": "2026-11-26T11:03:00.000Z",
+      "observedAt": "2026-11-26T11:04:59.000Z",
       "finding": "The live alias points to version 74 with IncidentTriageDemoAppInventoryDeniedRole. Version 75 uses IncidentTriageDemoAppInventoryRole. Both are 256 MB."
     }
   ],

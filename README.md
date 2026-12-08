@@ -41,14 +41,13 @@ only for the fresh inference path.
 The storefront, controller, deployment helpers and presenter workflow live in
 `talk/`. Start with [talk/READY.md](talk/READY.md) in an ordinary Git checkout.
 The runbook works with any editor and does not require Codespaces, an editor
-CLI, a generated workspace, or the slide deck. It keeps session state and
-private evidence in an ignored directory and labels recorded fallback material
-as recorded.
+CLI, a generated workspace, or the slide deck. It stores session state and
+private evidence in an ignored directory.
 
 - [Presenter readiness and terminal commands](talk/READY.md)
 - [Live cue notes](talk/quick-notes.md)
 - [Cleanup and recovery](talk/cleanup.md)
-- [Offline recovery exhibit](talk/recovery/index.html)
+- [Offline recovery reference](talk/recovery/index.html)
 
 Presentation slides and raw incident traces are distributed separately. They
 are not needed for the public reference example or the offline recovery path.

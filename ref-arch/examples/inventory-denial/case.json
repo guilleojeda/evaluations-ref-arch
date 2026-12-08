@@ -18,7 +18,7 @@
     ]
   },
   "evidence": {
-    "bundleSha256": "3cf053a3905b7c1dc40165b3c87d54a34b6e7229cdbbae6332179c533fcc1859",
+    "bundleSha256": "be315adfd696639a5be6e7c57aa066c4936c5d28dae64bbe05b29b58e2542beb",
     "originatingRunId": "public-synthetic-inventory-denial",
     "references": [
       {

@@ -85,7 +85,7 @@ class Recommendation(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def validate_canonical_fields(cls, value: Any) -> Any:
-        """Reject coercible values before Pydantic can normalize them."""
+        """Canonicalize a quoted MB integer and validate action-specific fields."""
         if not isinstance(value, Mapping):
             return value
         action = value.get("action")
@@ -93,6 +93,9 @@ class Recommendation(BaseModel):
         recommendation_value = value.get("value")
         unit = value.get("unit")
         if action == "Increase memory":
+            if type(recommendation_value) is str and re.fullmatch(r"[1-9][0-9]{2,4}", recommendation_value):
+                recommendation_value = int(recommendation_value)
+                value = {**value, "value": recommendation_value}
             if target not in {"checkout", "inventory"} or type(recommendation_value) is not int or unit != "MB":
                 raise ValueError("memory recommendations require a resource, integer allocation, and unit MB")
             if not 128 <= recommendation_value <= 10240:

@@ -60,14 +60,14 @@ Before releasing the workspace, save a private inventory containing:
 - checkout revision and session identity;
 - action and checkout IDs with exact bodies and outcomes;
 - case, trace, report, score, prompt, and asset digests;
-- live/recorded/pending status for every cue;
+- live/historical/archived-image/pending status for every cue;
 - publication, alarm, configuration, order, and stock readbacks; and
-- any unfinished prompt edit or fallback used.
+- any unfinished prompt edit and any cue stopped as pending.
 
 Exclude credentials, environment files, Git metadata, dependency directories,
 raw private evidence not required by the session record, and generated web
 builds. The tracked tree should contain only reviewed public-safe text and the
-small recovery exhibit.
+small recovery reference.
 
 If the session armed a throwaway faulty rule, archive the before/after bytes in
 the private session and restore the repaired source only after the archive is
@@ -75,18 +75,22 @@ complete. Leave an unexpected or unrelated edit untouched and report it. A
 resume must be able to distinguish a session-owned edit from another person's
 work.
 
-## Fallback and interruption
+## Live interruption and incomplete cues
 
 Hold the last meaningful confirmed screen. If a service, browser, network, or
-Actions page is unavailable, use [`recovery/index.html`](recovery/index.html)
-and say `Recorded` before showing it. The exhibit includes the historical
-fast-check rejection and the recovery protocol; it does not include raw trace
-payloads, private case records, credentials, or slides.
+Actions page is unavailable, say which live evidence is missing. There is no
+recording fallback. [`recovery/index.html`](recovery/index.html) is a written
+operator reference with the actual historic #384 Actions screenshot; it does
+not include a current report, request, trace, raw trace payloads, private case
+records, credentials, or slides, and it cannot substitute for restoring live
+parity.
 
 If the interruption happened during a mutating request, keep the exact intent
 and reconcile that ID after restart. If it happened during a read-only alarm or
 catalog wait, preserve the original cutoff and resume without extending it.
-At the cutoff, report `PENDING` or `FALLBACK` and stop issuing setup writes.
+At the cutoff, report `PENDING` and stop issuing setup writes. Do not retry a
+checkout or present a historical screenshot or archived report still image as
+the missing live result.
 
 ## 4. Prepare again
 

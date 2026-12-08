@@ -26,7 +26,10 @@ GROUPS = {
     "inventory": "/aws/lambda/IncidentTriageDemoInventory",
 }
 CHECKOUT_PROBE_SECONDS = 45.0
-FALLBACK = "Request evidence is incomplete. Use the recorded cue at 09:30."
+INCOMPLETE = (
+    "Request evidence is incomplete. Mark the cue PENDING, preserve the original "
+    "request ID, and confirm the expected state before resuming. No recording is available."
+)
 
 
 def current_switch(controller: HttpTransport, action_id: str | None) -> tuple[str, str, str, int]:
@@ -131,7 +134,7 @@ def probe(request_id: str, memory_action: str | None, deadline: float) -> int:
                 time.sleep(max(0, min(3, deadline - time.monotonic())))
     except (HostedAwsError, PreparationError, BotoCoreError, ClientError, KeyError, ValueError):
         pass
-    print(FALLBACK, file=sys.stderr)
+    print(INCOMPLETE, file=sys.stderr)
     return 2
 
 
@@ -146,7 +149,7 @@ def main() -> int:
     def exit_at_cutoff() -> None:
         # This CLI only reads. A blocked SDK call must not hold the terminal
         # open past the cue, even during the executor's normal shutdown.
-        os.write(2, (FALLBACK + "\n").encode())
+        os.write(2, (INCOMPLETE + "\n").encode())
         os._exit(2)
 
     deadline = time.monotonic() + CHECKOUT_PROBE_SECONDS

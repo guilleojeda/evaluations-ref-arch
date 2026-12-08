@@ -72,10 +72,10 @@ trace span. The trace includes the read-only conversation and one final
 `InvestigationReport` choice solely to authenticate the selected decision.
 
 The native example uses the same `create_agent` factory as the runtime and
-captured executor. It receives the alarm plus the recorded assistant/tool
-history, adds a short final-decision cue, omits signed reasoning and the old
+captured executor. It receives the alarm and the recorded assistant and tool
+history through the last read. The example omits signed reasoning and the old
 answer, and exposes no new read tools. It creates a fresh provider and callback
-state for each run. One bounded Bedrock inference is required:
+state for each run. One bounded Bedrock invocation is required:
 
 ```sh
 result_dir="$(mktemp -d)"
