@@ -52,21 +52,15 @@ function componentPath(path, component) {
     || path.startsWith(`talk/infrastructure/${component}/`);
 }
 
-function referencePath(path) {
-  return path === 'ref-arch' || path.startsWith('ref-arch/');
-}
-
 // Validation-only tests are routed to the checks that own them. They are not
 // release inputs unless they are the real OIDC verifier executed by release.
 function testOwner(path) {
-  if (path === 'tests/phase0-oidc.test.mjs') return 'all';
   if (path === 'tests/phase4-agent-controller.test.mjs'
     || /^tests\/(?:phase2-|phase3-inventory-denial-controller|phase5-inventory-memory-controller|phase[6-8]-|phase11-)/.test(path)) return 'controller';
   if (/^tests\/(?:phase1-|phase3-inventory-version-preparation|phase5-inventory-memory-preparation)/.test(path)) return 'app';
   if (/^tests\/(?:phase1[3-9][-_]|phase20[-_]|phase21[-_]|phase22[-_]|native_case_bridge|captured_execution_edit|reference_denial_scope|strands_denial|phase4_agent_|phase4-agent-|verify-talk-publication|prepare_audience_gate|audience_gate_summary|public_reference_clean_copy)/.test(path)) return 'agent';
   if (path === 'tests/checkout-throttle.test.mjs') return 'app';
   if (path === 'tests/phase-riv2026-domains-bootstrap-policy.test.mjs') return 'controller';
-  if (/^tests\/(?:phase3-inventory-denial-(?:live|infrastructure)|phase4_release_bindings_test|phase0-routing|phase12-demo-deploy-routing)/.test(path)) return 'all';
   if (path === 'tests/phase4_alarm_adapter_test.py') return 'agent';
   if (path.startsWith('tests/')) return 'all';
   return null;
@@ -81,6 +75,7 @@ function add(set, component) {
 // These files are production-consumed release inputs. The test and public
 // presenter helpers stay in validation-only routing unless explicitly listed.
 const releaseScripts = new Map([
+  ['tests/phase0-oidc.test.mjs', 'all'],
   ['talk/scripts/deploy-app.sh', 'app'],
   ['talk/scripts/check-app-change-set.mjs', 'app'],
   ['talk/scripts/prepare-inventory-versions.mjs', 'app'],
@@ -117,100 +112,53 @@ const sharedReleasePaths = new Set([
   '.github/workflows/deploy.yml',
 ]);
 
+const components = ['app', 'controller', 'agent'];
+
+function releaseOwner(path) {
+  if (releaseScripts.has(path)) return releaseScripts.get(path);
+  if (componentPath(path, 'app')) return 'app';
+  if (componentPath(path, 'controller')) return 'controller';
+  if (componentPath(path, 'agent') || path.startsWith('ref-arch/')) return 'agent';
+  if (sharedReleasePaths.has(path) || path.startsWith('talk/infrastructure/')) return 'all';
+  return null;
+}
+
 function classify(changed) {
   const validation = new Set();
   const release = new Set();
+  const releaseInputs = [];
   let presenterChanged = false;
-
   for (const path of changed) {
     if (presenterPath(path)) {
       presenterChanged = true;
       continue;
     }
     if (documentationPath(path)) continue;
-
-    const owner = testOwner(path);
+    const exampleTest = /^ref-arch\/examples\/(?:[^/]+\/)*test_[^/]+\.py$/.test(path);
+    const owner = exampleTest ? null : releaseOwner(path);
     if (owner) {
+      add(release, owner);
       add(validation, owner);
-      if (path === 'tests/phase0-oidc.test.mjs') add(release, owner);
-      continue;
+      releaseInputs.push(path);
+    } else {
+      add(validation, exampleTest ? 'agent' : (testOwner(path) ?? validationScriptOwner(path) ?? 'all'));
     }
-
-    if (releaseScripts.has(path)) {
-      const component = releaseScripts.get(path);
-      add(validation, component);
-      add(release, component);
-      continue;
-    }
-
-    const validationOwner = validationScriptOwner(path);
-    if (validationOwner) {
-      add(validation, validationOwner);
-      continue;
-    }
-
-    if (sharedReleasePaths.has(path)) {
-      add(validation, 'all');
-      add(release, 'all');
-      continue;
-    }
-
-    if (componentPath(path, 'app')) {
-      add(validation, 'app');
-      add(release, 'app');
-      continue;
-    }
-    if (componentPath(path, 'controller')) {
-      add(validation, 'controller');
-      add(release, 'controller');
-      continue;
-    }
-    if (componentPath(path, 'agent') || referencePath(path)) {
-      if (/^ref-arch\/examples\/(?:[^/]+\/)*test_[^/]+\.py$/.test(path)) {
-        add(validation, 'agent');
-        continue;
-      }
-      add(validation, 'agent');
-      add(release, 'agent');
-      continue;
-    }
-
-    if (path.startsWith('talk/infrastructure/')) {
-      add(validation, 'all');
-      add(release, 'all');
-      continue;
-    }
-
-    // Preserve checks for an unclassified source, but do not let an unknown
-    // validation input deploy a hosted stack.
-    add(validation, 'all');
   }
-
+  const infrastructureOnly = releaseInputs.length > 0 && releaseInputs.every((path) =>
+    path === 'talk/agent/alarm_adapter.py' || path.startsWith('talk/infrastructure/agent/'));
   return {
-    validation: ['app', 'controller', 'agent'].filter((component) => validation.has(component)),
-    release: ['app', 'controller', 'agent'].filter((component) => release.has(component)),
+    validation: components.filter((name) => validation.has(name)),
+    release: components.filter((name) => release.has(name)),
+    infrastructureOnly,
     presenterChanged,
   };
-}
-
-function agentInfrastructureOnly(changed, release) {
-  const relevant = changed.filter((path) => !documentationPath(path) && !presenterPath(path));
-  const infrastructure = relevant.filter((path) => path === 'talk/agent/alarm_adapter.py'
-    || path === 'talk/infrastructure/agent'
-    || path.startsWith('talk/infrastructure/agent/'));
-  return release.length === 1
-    && release[0] === 'agent'
-    && infrastructure.length > 0
-    && relevant.every((path) => infrastructure.includes(path)
-      || path.startsWith('tests/')
-      || path === 'talk/scripts/verify-agent.sh');
 }
 
 function routeFor(changed, { operation = 'normal', component = '', rotationFrom = '', rotationTo = '' } = {}) {
   const classified = classify(changed);
   let validation = classified.validation;
   let release = classified.release;
-  let infrastructureOnly = agentInfrastructureOnly(changed, release);
+  let infrastructureOnly = classified.infrastructureOnly;
   const referenceSetup = operation === 'reference-setup';
 
   if (referenceSetup) {
@@ -244,7 +192,7 @@ function routeFor(changed, { operation = 'normal', component = '', rotationFrom 
 
 function routeOutput(route) {
   for (const [key, value] of Object.entries(route)) {
-    console.log(`${key}=${typeof value === 'string' ? value : typeof value === 'boolean' ? value : JSON.stringify(value)}`);
+    console.log(`${key}=${Array.isArray(value) ? JSON.stringify(value) : value}`);
   }
 }
 
