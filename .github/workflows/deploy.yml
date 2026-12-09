@@ -67,15 +67,12 @@ jobs:
     name: Select affected stacks
     runs-on: ubuntu-24.04
     outputs:
-      components: ${{ steps.select.outputs.components }}
       check_components: ${{ steps.select.outputs.check_components }}
       agent_components: ${{ steps.select.outputs.agent_components }}
       deploy_components: ${{ steps.select.outputs.deploy_components }}
       agent_infrastructure_only: ${{ steps.select.outputs.agent_infrastructure_only }}
       qualification_required: ${{ steps.select.outputs.qualification_required }}
-      reconcile_after_gate: ${{ steps.select.outputs.reconcile_after_gate }}
       operation: ${{ steps.select.outputs.operation }}
-      reference_setup: ${{ steps.select.outputs.reference_setup }}
       rotation_from_generation: ${{ steps.select.outputs.rotation_from_generation }}
       rotation_to_generation: ${{ steps.select.outputs.rotation_to_generation }}
       presenter_changed: ${{ steps.select.outputs.presenter_changed }}
@@ -567,7 +564,7 @@ jobs:
       needs.route.outputs.operation == 'normal' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/demo-deploy' &&
-      contains(needs.route.outputs.components, '"agent"')
+      needs.route.outputs.qualification_required == 'true'
     runs-on: ubuntu-24.04
     environment: repaired-publication
     permissions:
@@ -724,7 +721,7 @@ jobs:
     if: >-
       always() && !cancelled() && needs.route.result == 'success' &&
       needs.check-agent.result == 'success' && needs.publish-repaired.result == 'success' &&
-      needs.route.outputs.reconcile_after_gate == 'true' &&
+      needs.route.outputs.qualification_required == 'true' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/demo-deploy'
     runs-on: ubuntu-24.04

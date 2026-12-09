@@ -149,9 +149,7 @@ test('manual deployment routing selects exactly the requested independent compon
         return [line.slice(0, split), line.slice(split + 1)];
       }));
       const expected = {
-        components: `["${component}"]`,
         operation: 'normal',
-        reference_setup: 'false',
       };
       if (from) {
         expected.rotation_from_generation = from;
@@ -165,13 +163,11 @@ test('manual deployment routing selects exactly the requested independent compon
         assert.equal(values.check_components, '[]');
         assert.equal(values.agent_components, '["agent"]');
         assert.equal(values.qualification_required, 'true');
-        assert.equal(values.reconcile_after_gate, 'true');
       } else {
         assert.equal(values.deploy_components, `["${component}"]`);
         assert.equal(values.check_components, `["${component}"]`);
         assert.equal(values.agent_components, '[]');
         assert.equal(values.qualification_required, 'false');
-        assert.equal(values.reconcile_after_gate, 'false');
       }
       assert.equal(values.agent_infrastructure_only, 'false');
     }

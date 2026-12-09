@@ -73,7 +73,6 @@ function makeRoutingFixture(t, prefix = 'agent-selection-route-') {
 function assertNoQualificationOrPublication(route, description) {
   assert.deepEqual(JSON.parse(route.deploy_components), [], `${description} must not select a deploy job`);
   assert.equal(route.qualification_required, 'false', `${description} must not enter qualification`);
-  assert.equal(route.reconcile_after_gate, 'false', `${description} must not enter reconciliation`);
 }
 
 test('moving a released input to a documentation path still routes its removal', (t) => {
@@ -139,8 +138,6 @@ test('the live OIDC verifier remains a shared release input', (t) => {
     'the live OIDC verifier must remain a release input for app/controller lanes');
   assert.equal(route.qualification_required, 'true',
     'the live OIDC verifier must retain the agent qualification route');
-  assert.equal(route.reconcile_after_gate, 'true',
-    'the live OIDC verifier must retain post-publication reconciliation');
 });
 
 test('adapter plus validation changes remain agent-infrastructure-only', (t) => {
@@ -162,8 +159,6 @@ test('adapter plus validation changes remain agent-infrastructure-only', (t) => 
     'validation-only test files must not defeat the adapter infrastructure fast path');
   assert.equal(route.qualification_required, 'false',
     'adapter plus agent validation must not enter qualification');
-  assert.equal(route.reconcile_after_gate, 'false',
-    'adapter plus agent validation must not enter reconciliation');
 });
 
 test('a real prompt plus validation change still requires qualification', (t) => {
@@ -185,8 +180,6 @@ test('a real prompt plus validation change still requires qualification', (t) =>
     'a prompt change must not use the infrastructure-only path');
   assert.equal(route.qualification_required, 'true',
     'a real prompt change must retain qualification when a validation test is present');
-  assert.equal(route.reconcile_after_gate, 'true',
-    'a qualified prompt change must retain post-publication reconciliation');
 });
 
 test('an app release keeps its deploy route when an agent validation test changes with it', (t) => {
@@ -195,13 +188,14 @@ test('an app release keeps its deploy route when an agent validation test change
   const route = pushRoute(base, commit({
     'talk/app/src/inventory.ts': 'app runtime',
     'tests/phase4_agent_runtime_test.py': 'agent validation',
+    'talk/scripts/download-case.py': 'presenter check',
   }));
 
   assert.deepEqual(JSON.parse(route.check_components), ['app']);
   assert.deepEqual(JSON.parse(route.agent_components), ['agent']);
   assert.deepEqual(JSON.parse(route.deploy_components), ['app']);
   assert.equal(route.qualification_required, 'false');
-  assert.equal(route.reconcile_after_gate, 'false');
+  assert.equal(route.presenter_changed, 'true');
 });
 
 test('ordinary app and controller validation changes run checks without hosted release work', (t) => {
@@ -234,15 +228,12 @@ test('existing mixed component promotion behavior remains unchanged', (t) => {
   assert.ok(JSON.parse(mixed.deploy_components).includes('controller'));
   assert.ok(!JSON.parse(mixed.deploy_components).includes('agent'));
   assert.equal(mixed.qualification_required, 'true');
-  assert.equal(mixed.reference_setup, 'false');
 
   const cleanup = commit({ 'talk/infrastructure/agent/stack.ts': 'selector settings only' });
   const infra = pushRoute(feature, cleanup);
   assert.deepEqual(JSON.parse(infra.deploy_components), ['agent']);
   assert.equal(infra.agent_infrastructure_only, 'true');
   assert.equal(infra.qualification_required, 'false');
-  assert.equal(infra.reconcile_after_gate, 'false');
-  assert.equal(infra.reference_setup, 'false');
 
   const newPrompt = commit({ 'ref-arch/prompt.py': 'changed candidate' });
   const withPrompt = pushRoute(feature, newPrompt);

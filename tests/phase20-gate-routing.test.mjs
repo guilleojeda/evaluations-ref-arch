@@ -149,24 +149,20 @@ function publicationJob(gateName) {
 test('normal agent dispatch and changed-file routing remain observable', () => {
   const dispatch = runAgentDispatch();
   assert.equal(dispatch.result.status, 0, dispatch.result.stderr);
-  requireMatch(dispatch.outputText, /components=\["agent"\]/, 'agent dispatch must select only the agent component');
   requireMatch(dispatch.outputText, /operation=normal/, 'agent dispatch must select the normal operation');
-  requireMatch(dispatch.outputText, /reference_setup=false/, 'agent dispatch must not select maintenance');
   requireMatch(dispatch.outputText, /qualification_required=true/, 'normal agent dispatch must enter qualification');
-  requireMatch(dispatch.outputText, /reconcile_after_gate=true/, 'normal agent dispatch must reconcile the existing stack after publication');
+  requireMatch(dispatch.outputText, /deploy_components=\[\]/, 'normal agent dispatch must defer agent deployment until publication');
   requireMatch(routeScript(), /affected-stacks\.mjs/, 'pushes must use the changed-file selector');
 });
 
 test('manual agent infrastructure recovery reuses the checked agent matrix without qualification', () => {
   const dispatch = runDispatch({ component: 'agent-infrastructure' });
   assert.equal(dispatch.result.status, 0, dispatch.result.stderr);
-  requireMatch(dispatch.outputText, /components=\["agent"\]/);
   requireMatch(dispatch.outputText, /check_components=\[\]/);
   requireMatch(dispatch.outputText, /agent_components=\["agent"\]/);
   requireMatch(dispatch.outputText, /deploy_components=\["agent"\]/);
   requireMatch(dispatch.outputText, /agent_infrastructure_only=true/);
   requireMatch(dispatch.outputText, /qualification_required=false/);
-  requireMatch(dispatch.outputText, /reconcile_after_gate=false/);
   requireMatch(dispatch.outputText, /operation=normal/);
 
   const wrongRef = runDispatch({ component: 'agent-infrastructure', ref: 'refs/heads/main' });
@@ -199,7 +195,7 @@ test('agent deployment uses the checked CloudFormation assembly without candidat
     'evaluation must remain limited to qualified normal agent dispatches');
   requireMatch(publication, /needs\.evaluate-agent\.result == 'success'/,
     'protected publication must remain gated by successful evaluation');
-  requireMatch(reconciliation, /reconcile_after_gate == 'true'/,
+  requireMatch(reconciliation, /qualification_required == 'true'/,
     'post-publication reconciliation must remain limited to normal protected publication');
 });
 
