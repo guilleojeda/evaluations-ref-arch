@@ -5,10 +5,12 @@ from __future__ import annotations
 import copy
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import sys
+import tarfile
 import tempfile
 import types
 import unittest
@@ -28,6 +30,35 @@ if str(AGENT) not in sys.path:
 
 from phase14_reviewed_cases_test import make_case, write_bundle  # noqa: E402
 from reviewed_cases import freeze_case  # noqa: E402
+
+
+class QualificationStagingTest(unittest.TestCase):
+    def test_root_checksum_index_is_metadata_and_other_root_entries_are_rejected(self):
+        from talk.scripts.prepare_qualification import _extract_review_inputs
+
+        for name, kind, accepted in (
+            ("SHA256SUMS", tarfile.REGTYPE, True),
+            ("unreviewed.json", tarfile.REGTYPE, False),
+            ("SHA256SUMS", tarfile.SYMTYPE, False),
+        ):
+            with self.subTest(name=name, kind=kind), tempfile.TemporaryDirectory() as temp:
+                raw = io.BytesIO()
+                with tarfile.open(fileobj=raw, mode="w:gz") as archive:
+                    for filename in ("staging/suite.json", "staging/evaluator.json", name):
+                        member = tarfile.TarInfo(filename)
+                        if filename == name:
+                            member.type = kind
+                        body = b"{}" if member.isfile() else b""
+                        member.size = len(body)
+                        archive.addfile(member, io.BytesIO(body))
+                root = Path(temp)
+                if accepted:
+                    _extract_review_inputs(raw.getvalue(), root)
+                    self.assertEqual({p.name for p in root.iterdir()}, {"staging"})
+                    self.assertEqual((root / "staging/suite.json").read_bytes(), b"{}")
+                else:
+                    with self.assertRaisesRegex(ValueError, "unexpected path"):
+                        _extract_review_inputs(raw.getvalue(), root)
 
 
 def load_qualifier():
