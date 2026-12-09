@@ -62,7 +62,11 @@ Observability, select that trace and add it to a new fixed dataset. Leave
 expected response and expected trajectory disabled during creation. AWS creates
 an editable **dataset scenario draft**. Reviewers open the draft, add
 `turns[0].expected_response` and the typed `metadata.expected_recommendation`
-in that same scenario, save it, and choose **Create version**. For an ongoing
+in that same scenario, save it, and choose **Create version**. For a tested
+terminal follow-through after the trace is selected, use
+[`talk/quick-notes.md`](../talk/quick-notes.md): the presenter supplies the
+reviewed values, and `scripts/talk_dataset.py` verifies the source trace,
+preserves non-review fields, and safely reconciles a lost response. For an ongoing
 denial the recommendation is
 `{"action":"Restore inventory access","target":"inventory","value":"<healthy-version>","unit":"version"}`;
 for recovered evidence it is `{"action":"Other","target":null,"unit":null}`

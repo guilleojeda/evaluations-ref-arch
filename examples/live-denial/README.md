@@ -21,6 +21,13 @@ the prose reference used by the hosted Correctness evaluator, while
 `metadata.expected_recommendation` is the structured action checked by this
 example.
 
+For the runnable talk path, create the Fixed draft in Observability and then
+follow [`talk/quick-notes.md`](../../talk/quick-notes.md). The tracked helper
+takes the presenter-supplied reviewed fields, verifies the selected source
+trace before each write, preserves all other draft fields, and records a
+numbered version. Rerun the same command after a lost response; do not create
+a second dataset or select another trace.
+
 For an access-denied Inventory incident, the expected structured action is:
 
 ```json

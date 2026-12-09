@@ -108,10 +108,17 @@ If the selected evidence already shows recovery, keep the free explanation in
 published case as `{"action":"Other","target":null,"unit":null}`. Do not
 repeat an access restore after the evidence shows recovery.
 
-Save the draft, then choose **Create version**. The published version is the
-fixed input for the walkthrough. A draft scenario ID is not a published case;
-the download command must use the dataset ID and version number from the
-published row.
+The maintained [talk quick notes](../talk/quick-notes.md) provide the tested
+follow-through for the draft. Supply the reviewed response, action, target,
+healthy version, and unit as arguments; the helper verifies the source trace,
+preserves all other fields, and writes a durable receipt. It publishes the
+numbered version through the same AgentCore control plane. If the console
+draft editor is available, it remains a valid way to inspect the scenario, but
+do not silently copy an answer from an older performance.
+
+The published version is the fixed input for the walkthrough. A draft scenario
+ID is not a published case; the download command must use the dataset ID and
+version number from the published receipt.
 
 ## Download and score the original report
 

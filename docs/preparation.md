@@ -509,7 +509,10 @@ The public S1/S2 walkthrough uses the native trace and AgentCore dataset path,
 not a hand-written case file. Select the trace, create a fixed dataset with
 expected response and expected trajectory disabled, edit
 `turns[0].expected_response` and `metadata.expected_recommendation` in the
-resulting scenario draft, save it, and choose **Create version**. For an
+resulting scenario draft, then use the tested [talk quick notes](../talk/quick-notes.md)
+to supply the reviewed fields and publish the version. The tracked helper
+verifies the draft's source trace before writing and safely resumes after a
+lost response. For an
 ongoing denial use `Restore inventory access` with the healthy version,
 `inventory`, and `version`; for recovered evidence use `Other` with null target
 and unit plus a separate free explanation. Only the published version is
