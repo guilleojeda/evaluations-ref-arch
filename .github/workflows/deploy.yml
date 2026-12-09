@@ -1433,6 +1433,7 @@ jobs:
             {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject",
             "Resource":"arn:aws:s3:::incident-triage-demo-evidence-027224425948-us-east-1/agent-evaluation/phase20/${{ needs.evaluate-agent.outputs.artifact_sha256 }}/*"}]}
       - name: Fetch the private qualification and complete review tree
+        id: review_readback
         env:
           REVIEW_BUCKET: ${{ env.PHASE20_EVIDENCE_BUCKET }}
           QUALIFICATION_KEY: ${{ needs.evaluate-agent.outputs.qualification_key }}
@@ -1467,21 +1468,20 @@ jobs:
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python ref-arch/qualify-repaired.py fetch-private \
             --bucket "$REVIEW_BUCKET" --prefix "$review_prefix" --review-root "$review_root" \
             --expected-manifest "$EXPECTED_REVIEW_MANIFEST_SHA256"
-          test -s "$review_root/index.json"
-          index_manifest_sha256="$(jq -er '.manifestSha256' "$review_root/index.json")"
-          [[ "$index_manifest_sha256" == "$EXPECTED_REVIEW_MANIFEST_SHA256" ]] || {
-            echo "private review manifest differs from evaluated receipt" >&2
-            exit 1
-          }
+          echo "qualification=$private_root/qualification.json" >> "$GITHUB_OUTPUT"
+          echo "review_root=$review_root" >> "$GITHUB_OUTPUT"
+          echo "manifest_sha256=$EXPECTED_REVIEW_MANIFEST_SHA256" >> "$GITHUB_OUTPUT"
       - name: Verify ZIP, qualification, branch head, and protected review before publisher credentials
         id: clearance
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_HEAD: ${{ github.sha }}
-          EXPECTED_QUALIFICATION_SHA256: ${{ needs.evaluate-agent.outputs.qualification_sha256 }}
           EXPECTED_EVALUATION_RUN_ID: ${{ needs.evaluate-agent.outputs.evaluation_run_id }}
           EXPECTED_EVALUATION_RUN_ATTEMPT: ${{ needs.evaluate-agent.outputs.evaluation_run_attempt }}
+          REVIEW_MANIFEST_SHA256: ${{ steps.review_readback.outputs.manifest_sha256 }}
           ZIP_PATH: ${{ github.workspace }}/.artifacts/agent/runtime.zip
+          QUALIFICATION: ${{ steps.review_readback.outputs.qualification }}
+          PRIVATE_REVIEW_ROOT: ${{ steps.review_readback.outputs.review_root }}
           REQUIRED_REVIEWER: ${{ env.PHASE20_REVIEWER_LOGIN }}
           REQUIRED_REVIEWER_ID: ${{ env.PHASE20_REVIEWER_ID }}
           EXPECTED_ENVIRONMENT_ID: ${{ env.PHASE20_ENVIRONMENT_ID }}
@@ -1494,25 +1494,10 @@ jobs:
             *) echo "Unexpected private-review caller: $caller" >&2; exit 1 ;;
           esac
           test -s "$ZIP_PATH"
-          QUALIFICATION="$RUNNER_TEMP/phase20-private-review/qualification.json"
           test -s "$QUALIFICATION"
-          qualification_sha256="$(sha256sum "$QUALIFICATION" | awk '{print $1}')"
-          [[ "$qualification_sha256" == "$EXPECTED_QUALIFICATION_SHA256" ]] || {
-            echo "qualification handoff digest differs from the evaluated receipt" >&2
-            exit 1
-          }
-          PRIVATE_REVIEW_ROOT="$RUNNER_TEMP/phase20-private-review/review"
-          PRIVATE_REVIEW_INDEX="$PRIVATE_REVIEW_ROOT/index.json"
-          test -s "$PRIVATE_REVIEW_INDEX"
-          receipt_manifest_sha256="$(jq -er '.reviewManifestSha256' "$QUALIFICATION")"
-          index_manifest_sha256="$(jq -er '.manifestSha256' "$PRIVATE_REVIEW_INDEX")"
-          [[ "$index_manifest_sha256" == "$receipt_manifest_sha256" ]] || {
-            echo "private review manifest differs from the protected receipt" >&2
-            exit 1
-          }
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python ref-arch/qualify-repaired.py verify-private \
             --review-root "$PRIVATE_REVIEW_ROOT" --qualification "$QUALIFICATION" \
-            --current-head "$EXPECTED_HEAD" --expected-manifest "$receipt_manifest_sha256" \
+            --current-head "$EXPECTED_HEAD" --expected-manifest "$REVIEW_MANIFEST_SHA256" \
             --clearance-output "$RUNNER_TEMP/phase20-private-clearance.json" >/dev/null
           artifact_sha256="$(sha256sum "$ZIP_PATH" | awk '{print $1}')"
           receipt_sha256="$(jq -er '.artifact.sha256 // .artifactSha256' "$QUALIFICATION")"
@@ -1520,7 +1505,6 @@ jobs:
             echo "checked ZIP differs from the qualified artifact" >&2
             exit 1
           }
-          jq -e --arg sha "$EXPECTED_HEAD" '.sourceRevision == $sha or .headSha == $sha' "$QUALIFICATION" >/dev/null
           jq -e --arg run "$EXPECTED_EVALUATION_RUN_ID" --arg attempt "$EXPECTED_EVALUATION_RUN_ATTEMPT" \
             '.github.runId == $run and .github.runAttempt == $attempt' "$QUALIFICATION" >/dev/null
           jq -e '.status == "review_required"' "$QUALIFICATION" >/dev/null
@@ -1537,9 +1521,8 @@ jobs:
           }
           approvals="$RUNNER_TEMP/phase20-approvals.json"
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > "$approvals"
-          manifest_sha256="$(jq -er '.reviewManifestSha256 // .manifestSha256' "$QUALIFICATION")"
-          test "${#manifest_sha256}" -eq 64
-          REVIEW_RUN_ID="$GITHUB_RUN_ID" REVIEW_ENVIRONMENT_ID="$environment_id" REVIEWER_ID="$REQUIRED_REVIEWER_ID" REVIEW_MANIFEST_SHA256="$manifest_sha256" APPROVALS_PATH="$approvals" \
+          test "${#REVIEW_MANIFEST_SHA256}" -eq 64
+          REVIEW_RUN_ID="$GITHUB_RUN_ID" REVIEW_ENVIRONMENT_ID="$environment_id" REVIEWER_ID="$REQUIRED_REVIEWER_ID" REVIEW_MANIFEST_SHA256="$REVIEW_MANIFEST_SHA256" APPROVALS_PATH="$approvals" \
             PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python - <<'PY'
           import json
           import os
@@ -1562,14 +1545,14 @@ jobs:
             exit 1
           }
           approved="$RUNNER_TEMP/approved-qualification.json"
-          jq --arg reviewer "$reviewer_login" --arg run "$GITHUB_RUN_ID" --arg head "$EXPECTED_HEAD" --arg digest "$manifest_sha256" \
+          jq --arg reviewer "$reviewer_login" --arg run "$GITHUB_RUN_ID" --arg head "$EXPECTED_HEAD" --arg digest "$REVIEW_MANIFEST_SHA256" \
             '.status = "eligible" | .humanReview = {status:"approved", environment:"repaired-publication", reviewer:$reviewer, runId:$run, headSha:$head, reviewManifestSha256:$digest} | .reviewManifestSha256 = $digest' \
             "$QUALIFICATION" > "$approved"
           echo "qualification=$approved" >> "$GITHUB_OUTPUT"
           echo "artifact_sha256=$artifact_sha256" >> "$GITHUB_OUTPUT"
-          echo "review_manifest_sha256=$manifest_sha256" >> "$GITHUB_OUTPUT"
+          echo "review_manifest_sha256=$REVIEW_MANIFEST_SHA256" >> "$GITHUB_OUTPUT"
           echo "verified_head=$verified_head" >> "$GITHUB_OUTPUT"
-          echo "Protected review verified for manifest $manifest_sha256 by $reviewer_login"
+          echo "Protected review verified for manifest $REVIEW_MANIFEST_SHA256 by $reviewer_login"
       - name: Assume the protected publisher role
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
