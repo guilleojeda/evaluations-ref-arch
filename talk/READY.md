@@ -43,6 +43,15 @@ credentials into memory. The written recovery reference works without AWS,
 but it is not live evidence and there is no recording fallback. Keep the
 session under the ignored `.work/` directory or in your own private directory.
 
+<details>
+<summary>Sign in from a fresh terminal or browser IDE</summary>
+
+If this machine lacks the talk profile, run `aws configure sso --profile reinvent-2026-talk --use-device-code --no-browser`. Use the [access portal](https://dreamon.awsapps.com/start/#/), SSO region `us-west-2`, account `027224425948`, the assigned talk role (`FullAdmin` for the presenter), and default client region `us-east-1`.
+
+To renew an existing session, run `aws sso login --profile reinvent-2026-talk --use-device-code --no-browser` and open its verification URL privately. Confirm `aws sts get-caller-identity --profile reinvent-2026-talk --query Account --output text` returns `027224425948`.
+
+</details>
+
 Before Reset, pause other checkout writers. Do not close a storefront tab with
 an unsettled checkout: settle it with its original request ID in its original
 browser tab first, following [cleanup.md](cleanup.md#live-interruption-and-incomplete-cues).

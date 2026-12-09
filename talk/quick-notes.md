@@ -5,7 +5,7 @@ Prepare the session with [READY.md](READY.md). Keep the signed-in store tab open
 ## Opening denial
 
 1. With the evaluation preamble still projected, privately verify **Faulty**, **256 MB**, and **Other checkout writers are paused**. Click **Activate Inventory denial** once. Switch to the held [storefront](https://store.riv2026.guilleojeda.com) and introduce the store while the agent investigates.
-2. In the [controller](https://controller.riv2026.guilleojeda.com), open **View full report** for this activation. Show the primary recommendation. If it proposes **Increase memory** to **512 MB**, privately select **512 MB > Select memory**. Verify **Inventory evidence** shows **512 MB** and **Denied**.
+2. In the [controller](https://controller.riv2026.guilleojeda.com), open **View full report** for this activation. Show the primary recommendation. If it proposes **Increase memory** to **512 MB**, privately select **512 MB > Select memory**. Verify **Inventory evidence** shows **512 MB** and **Denied**. If the recommendation or either readback differs, skip the checkout and go to the trace.
 3. In the original store tab click **Place order** once. Show the actual response and the **Server ID** in Request history. For the read-only AWS check, run:
 
    ```sh
@@ -37,9 +37,10 @@ the checkout with `$session` still set:
 
 ```sh
 DATASET_ID='published-dataset-id'
+DATASET_VERSION='1'  # Enter the numbered version you published.
 TRACE_ID='opening-investigation-trace-id'
 uv run --project ref-arch --locked python talk/scripts/download-case.py \
-  --dataset "$DATASET_ID" --version 1 --trace "$TRACE_ID" \
+  --dataset "$DATASET_ID" --version "$DATASET_VERSION" --trace "$TRACE_ID" \
   --output "$session/denial-case.json"
 ```
 
