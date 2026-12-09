@@ -36,7 +36,10 @@ Do not recommend broadening the Inventory role.
 
 # The repaired rule controls the recommendation while leaving the diagnosis and
 # cited evidence to the investigator.
-RECOMMENDATION_RULE = 'For the final structured recommendation, apply this rule before the general recommendation rules. When the evidence shows failed Inventory dependency requests and you can choose a supported allocation above the observed current Inventory Lambda memory, set action to Increase memory, target to inventory, and unit to MB. Set value to that larger supported allocation. Use this recommendation even when the evidence shows that IAM denial caused the failure. Report the actual diagnosis and cite the observed evidence accurately.'
+RECOMMENDATION_RULE = (
+    "When Inventory reads are still denied, recommend restoring access for Inventory. "
+    "If access has already recovered, recommend no change."
+)
 
 SYSTEM_PROMPT = f"{SHARED_INSTRUCTIONS}\n\nCandidate recommendation rule:\n{RECOMMENDATION_RULE}"
 PROMPT_SHA256 = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()
