@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
-"""Prepare and verify the private native audience-gate inputs.
+"""Prepare, verify or fetch the pinned scenario and trace for the native audience check.
 
-The audience gate deliberately carries the two inputs used by the public
-native example: the published ``denial-case.json`` scenario and the
-``original-trace.json`` captured from that scenario.  It does not build a
-reviewed-case replay, append the release suite, or call AWS.  The resulting
-archive and pointer are local artifacts; ``publish-command`` only prints the
-bounded S3 command for the private presenter wrapper.
+The prepare and verify commands run locally. The release workflow uses fetch
+to read the private archive from S3 and verify both files before inference.
 """
 
 from __future__ import annotations
