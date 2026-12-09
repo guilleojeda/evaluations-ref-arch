@@ -128,8 +128,8 @@ def package_version(name: str) -> str:
         return "unavailable"
 
 
-def _safe_recommendation(value: Any) -> dict[str, Any]:
-    return _public_recommendation(value) or {"action": "<unavailable>"}
+def _safe_recommendation(value: Any, *, expected: bool = False) -> dict[str, Any]:
+    return _public_recommendation(value, expected=expected) or {"action": "<unavailable>"}
 
 
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -166,7 +166,7 @@ def _safe_evaluator(value: Any, *, expected_pass: bool) -> dict[str, Any] | None
     return {"name": "Equals", "score": score, "testPass": test_pass}
 
 
-def _public_recommendation(value: Any) -> dict[str, Any] | None:
+def _public_recommendation(value: Any, *, expected: bool = False) -> dict[str, Any] | None:
     """Validate and redact one supported action for the public row."""
 
     if not isinstance(value, Mapping):
@@ -185,29 +185,12 @@ def _public_recommendation(value: Any) -> dict[str, Any] | None:
         if value.get("target") in {"checkout", "inventory"} and type(value.get("value")) is int and 128 <= value["value"] <= 10240 and value.get("unit") == "MB":
             return {"action": "Increase memory", "target": value["target"], "value": value["value"], "unit": "MB"}
         return None
+    if expected and value == {"action": "Other", "target": None, "unit": None}:
+        return {"action": "Other", "target": None, "unit": None}
     if set(value) == {"action", "target", "value", "unit"} and value.get("action") == "Other":
         if value.get("target") is None and value.get("unit") is None and isinstance(value.get("value"), str) and value["value"].strip():
             return {"action": "Other", "target": None, "value": "<explanation redacted>", "unit": None}
     return None
-
-
-def _comparison_action(value: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Use the native action projection without exposing raw report prose."""
-
-    public = _public_recommendation(value)
-    if public is None:
-        return None
-    if public["action"] == "Restore inventory access":
-        try:
-            projected = _restore_action_projection(value)
-        except ModuleNotFoundError:
-            projected = None
-        if projected is not None:
-            return projected
-        return {"action": "Restore inventory access", "target": "inventory"}
-    if public["action"] == "Other":
-        return {"action": "Other", "target": None, "unit": None}
-    return public
 
 
 def _safe_row(
@@ -254,13 +237,16 @@ def _summary_receipt(result: Any, *, exit_code: int, pointer: Mapping[str, str])
     if result.get("exactAction") != ("PASS" if exit_code == 0 else "FAIL"):
         return None, False
     evaluator = _safe_evaluator(result.get("nativeEvaluator"), expected_pass=exit_code == 0)
-    expected = _public_recommendation(result.get("expected"))
+    expected = _public_recommendation(result.get("expected"), expected=True)
     actual = _public_recommendation(result.get("actual"))
     if evaluator is None or expected is None or actual is None or _safe_digest(result.get("promptSha256")) is None:
         return None, False
-    expected_action = _comparison_action(result["expected"])
-    actual_action = _comparison_action(result["actual"])
-    if expected_action is None or actual_action is None or (expected_action == actual_action) != (exit_code == 0):
+    try:
+        from score_denial import exact_action_matches
+        action_matches = exact_action_matches(result["expected"], result["actual"])
+    except (ImportError, SystemExit, TypeError, ValueError):
+        action_matches = None
+    if type(action_matches) is not bool or action_matches != (exit_code == 0):
         return None, False
     return {
         "scenarioSha256": pointer["scenarioSha256"],
@@ -337,7 +323,7 @@ def write_result(
         "sessionId": identity["sessionId"],
         "model": model_id,
         "promptSha256": prompt_sha256,
-        "expected": _safe_recommendation(identity["expected"]) if safe else identity["expected"],
+        "expected": _safe_recommendation(identity["expected"], expected=True) if safe else identity["expected"],
         "actual": _safe_recommendation(actual) if safe else actual,
         "exactAction": exact_action,
         "nativeEvaluator": {

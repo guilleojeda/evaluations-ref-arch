@@ -13,6 +13,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SUMMARY = ROOT / "ref-arch" / "examples" / "live-denial" / "strands_denial_io.py"
+PYTHON = ROOT.parent / "checkout" / "ref-arch" / ".venv" / "bin" / "python"
 
 
 def run_summary(root: Path, *, exit_code: int, result: dict[str, object] | None) -> tuple[subprocess.CompletedProcess[str], str, dict[str, object] | None]:
@@ -40,7 +41,7 @@ def run_summary(root: Path, *, exit_code: int, result: dict[str, object] | None)
         "GITHUB_STEP_SUMMARY": str(summary),
     })
     completed = subprocess.run(
-        [sys.executable, str(SUMMARY), "summary", "--result", str(result_path),
+        [str(PYTHON if PYTHON.is_file() else Path(sys.executable)), str(SUMMARY), "summary", "--result", str(result_path),
          "--pointer", str(pointer), "--exit-code", str(exit_code)],
         cwd=ROOT, env=environment, text=True, capture_output=True, check=False,
     )
@@ -51,7 +52,7 @@ def run_summary(root: Path, *, exit_code: int, result: dict[str, object] | None)
 
 
 class AudienceSummaryTests(unittest.TestCase):
-    def _receipt(self, *, actual: dict[str, object], status: str = "fail") -> dict[str, object]:
+    def _receipt(self, *, actual: dict[str, object], status: str = "fail", expected: dict[str, object] | None = None) -> dict[str, object]:
         private_marker = "private evaluator diagnostic: source span details withheld"
         return {
             "status": status,
@@ -59,7 +60,7 @@ class AudienceSummaryTests(unittest.TestCase):
             "scenarioSha256": "b" * 64,
             "traceSha256": "c" * 64,
             "promptSha256": "d" * 64,
-            "expected": {"action": "Restore inventory access", "target": "inventory"},
+            "expected": expected or {"action": "Restore inventory access", "target": "inventory"},
             "actual": actual,
             "exactAction": "FAIL" if status == "fail" else "PASS",
             "nativeEvaluator": {
@@ -154,6 +155,23 @@ class AudienceSummaryTests(unittest.TestCase):
             self.assertIsNone(row["actual"])
             self.assertNotIn("private nested evaluator prose", rendered)
             self.assertNotIn("private nested evaluator prose", completed.stdout)
+
+    def test_other_expected_projection_accepts_three_keys_and_redacts_observed_explanation(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="audience-other-") as directory:
+            receipt = self._receipt(
+                expected={"action": "Other", "target": None, "unit": None},
+                actual={"action": "Other", "target": None, "value": "private reason", "unit": None},
+                status="pass",
+            )
+            completed, rendered, row = run_summary(Path(directory), exit_code=0, result=receipt)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertTrue(rendered.startswith("### Audience case gate\n\nExact recommendation: **PASS**"))
+            self.assertIn("| action | `Other` | `Other` |", rendered)
+            self.assertIn("| value | `unavailable` | `<explanation redacted>` |", rendered)
+            self.assertNotIn("private reason", rendered)
+            self.assertNotIn("private reason", completed.stdout)
+            self.assertEqual(row["expected"], {"action": "Other", "target": None, "unit": None})
+            self.assertEqual(row["actual"], {"action": "Other", "target": None, "value": "<explanation redacted>", "unit": None})
 
     def test_workflow_wires_verified_pair_native_command_and_small_summary_owner(self) -> None:
         workflow = (ROOT / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
