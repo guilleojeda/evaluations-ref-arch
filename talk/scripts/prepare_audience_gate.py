@@ -385,6 +385,17 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def fetch_inputs(client, pointer_path: Path, bucket: str, output: Path) -> dict[str, str]:
+    pointer = _pointer(_read_json(pointer_path, "audience pointer")[0])
+    if pointer["bucket"] != bucket:
+        raise AudiencePreparationError("audience pointer is outside the evidence bucket")
+    archive = output / ARCHIVE_NAME
+    response = client.get_object(Bucket=bucket, Key=pointer["s3Key"], ChecksumMode="ENABLED")
+    _write_exclusive(archive, response["Body"].read(), "audience archive")
+    receipt = _extract_inputs(pointer, archive, output)
+    return {key: receipt[key] for key in ("archiveSha256", "scenarioSha256", "traceSha256")}
+
+
 def _publish_command(pointer: Mapping[str, Any], archive_path: Path, *, profile: str, region: str, owner: str) -> str:
     pointer_value = _pointer(pointer)
     archive_raw = _read_bytes(archive_path, "audience archive")
@@ -415,6 +426,10 @@ def parser() -> argparse.ArgumentParser:
     ver.add_argument("--archive", required=True, type=Path)
     ver.add_argument("--pointer", required=True, type=Path)
     ver.add_argument("--extract-root", type=Path, help="also safely extract the verified scenario and trace")
+    fetch = sub.add_parser("fetch", help="fetch and verify the pinned pair for the native audience check")
+    fetch.add_argument("--pointer", required=True, type=Path)
+    fetch.add_argument("--bucket", required=True)
+    fetch.add_argument("--extract-root", required=True, type=Path)
     pub = sub.add_parser("publish-command", help="print the bounded private S3 upload command")
     pub.add_argument("--archive", required=True, type=Path)
     pub.add_argument("--pointer", required=True, type=Path)
@@ -429,6 +444,9 @@ def main(argv: list[str] | None = None) -> int:
         args = parser().parse_args(argv)
         if args.command == "prepare":
             result = prepare(args)
+        elif args.command == "fetch":
+            import boto3
+            result = fetch_inputs(boto3.client("s3"), args.pointer, args.bucket, args.extract_root)
         elif args.command == "verify":
             pointer = _read_json(args.pointer, "audience pointer")[0]
             if args.extract_root is None:

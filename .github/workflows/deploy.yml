@@ -952,50 +952,17 @@ jobs:
           role-session-name: phase20-audience-gate-${{ github.run_id }}
           role-duration-seconds: 1800
       - name: Retrieve the private native audience inputs
-        id: inputs
-        shell: bash
         env:
           INPUT_BUCKET: ${{ env.PHASE20_EVIDENCE_BUCKET }}
-          INPUT_POINTER: ${{ github.workspace }}/talk/agent/audience-input.json
+          INPUT_ROOT: ${{ runner.temp }}/phase20-audience-inputs
         run: |
-          set -euo pipefail
-          input_root="$RUNNER_TEMP/phase20-audience-inputs"
-          mkdir -p "$input_root"
-          test -s "$INPUT_POINTER" || {
-            echo "Missing reviewed audience input: $INPUT_POINTER" >&2
-            exit 1
-          }
-          pointer_bucket="$(jq -er '.bucket' "$INPUT_POINTER")"
-          [[ "$pointer_bucket" == "$INPUT_BUCKET" ]] || {
-            echo 'audience input pointer bucket is outside the fixed evidence bucket' >&2
-            exit 1
-          }
-          input_key="$(jq -er '.s3Key' "$INPUT_POINTER")"
-          input_sha256="$(jq -er '.sha256' "$INPUT_POINTER")"
-          scenario_sha256="$(jq -er '.scenarioSha256' "$INPUT_POINTER")"
-          trace_sha256="$(jq -er '.traceSha256' "$INPUT_POINTER")"
-          [[ "$input_key" =~ ^agent-evaluation/phase20/audience-inputs/[0-9a-f]{64}/staging\.tar\.gz$ ]]
-          [[ "$input_sha256" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$scenario_sha256" =~ ^[0-9a-f]{64}$ && "$trace_sha256" =~ ^[0-9a-f]{64}$ ]]
-          archive="$input_root/staging.tar.gz"
-          aws s3api get-object --bucket "$INPUT_BUCKET" --key "$input_key" --checksum-mode ENABLED "$archive" >/dev/null
-          printf '%s  %s\n' "$input_sha256" "$archive" | sha256sum -c -
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked \
-          python talk/scripts/prepare_audience_gate.py verify \
-            --archive "$archive" --pointer "$INPUT_POINTER" --extract-root "$input_root" > "$input_root/verification.json"
-          jq -e --arg scenario "$scenario_sha256" --arg trace "$trace_sha256" \
-            '.scenarioSha256 == $scenario and .traceSha256 == $trace' "$input_root/verification.json" >/dev/null
-          echo "input_root=$input_root" >> "$GITHUB_OUTPUT"
-          echo "archive_sha256=$input_sha256" >> "$GITHUB_OUTPUT"
-          echo "scenario_sha256=$scenario_sha256" >> "$GITHUB_OUTPUT"
-          echo "trace_sha256=$trace_sha256" >> "$GITHUB_OUTPUT"
-          echo "Retrieved private audience gate archive: sha256=$input_sha256"
-          echo "Pinned native inputs: scenario=$scenario_sha256 trace=$trace_sha256"
+          uv run --offline --project ref-arch --locked python talk/scripts/prepare_audience_gate.py fetch \
+            --pointer talk/agent/audience-input.json --bucket "$INPUT_BUCKET" --extract-root "$INPUT_ROOT"
       - name: Run the same audience Strands exact-action check
         id: gate
         shell: bash
         env:
-          INPUT_ROOT: ${{ steps.inputs.outputs.input_root }}
+          INPUT_ROOT: ${{ runner.temp }}/phase20-audience-inputs
           GATE_ROOT: ${{ runner.temp }}/phase20-audience-gate
           AGENT_OBSERVABILITY_ENABLED: 'true'
           AWS_GENAI_CONTENT_EXTRACTION_OPT_OUT: 'true'
