@@ -12,6 +12,7 @@ on:
           - app
           - controller
           - agent
+          - agent-infrastructure
           - reference-setup
       rotation_from_generation:
         description: Current app credential generation (app only; leave blank for an ordinary release)
@@ -97,24 +98,38 @@ jobs:
             component="$DISPATCH_COMPONENT"
             rotation_from="${DISPATCH_ROTATION_FROM:-}"
             rotation_to="${DISPATCH_ROTATION_TO:-}"
-            if [[ "$component" == reference-setup ]]; then
+            if [[ "$component" == reference-setup || "$component" == agent-infrastructure ]]; then
               [[ "${{ github.ref }}" == "refs/heads/demo-deploy" ]] || {
-                echo "reference-setup is only allowed on refs/heads/demo-deploy" >&2
+                if [[ "$component" == reference-setup ]]; then
+                  echo "reference-setup is only allowed on refs/heads/demo-deploy" >&2
+                else
+                  echo "agent-infrastructure is only allowed on refs/heads/demo-deploy" >&2
+                fi
                 exit 1
               }
               [[ -z "$rotation_from" && -z "$rotation_to" ]] || {
-                echo "reference-setup cannot combine with credential rotation" >&2
+                if [[ "$component" == reference-setup ]]; then
+                  echo "reference-setup cannot combine with credential rotation" >&2
+                else
+                  echo "agent-infrastructure cannot combine with credential rotation" >&2
+                fi
                 exit 1
               }
               echo 'components=["agent"]' >> "$GITHUB_OUTPUT"
               echo 'check_components=[]' >> "$GITHUB_OUTPUT"
               echo 'agent_components=["agent"]' >> "$GITHUB_OUTPUT"
               echo 'deploy_components=["agent"]' >> "$GITHUB_OUTPUT"
-              echo 'agent_infrastructure_only=false' >> "$GITHUB_OUTPUT"
+              if [[ "$component" == reference-setup ]]; then
+                echo 'agent_infrastructure_only=false' >> "$GITHUB_OUTPUT"
+                echo 'operation=reference-setup' >> "$GITHUB_OUTPUT"
+                echo 'reference_setup=true' >> "$GITHUB_OUTPUT"
+              else
+                echo 'agent_infrastructure_only=true' >> "$GITHUB_OUTPUT"
+                echo 'operation=normal' >> "$GITHUB_OUTPUT"
+                echo 'reference_setup=false' >> "$GITHUB_OUTPUT"
+              fi
               echo 'qualification_required=false' >> "$GITHUB_OUTPUT"
               echo 'reconcile_after_gate=false' >> "$GITHUB_OUTPUT"
-              echo 'operation=reference-setup' >> "$GITHUB_OUTPUT"
-              echo 'reference_setup=true' >> "$GITHUB_OUTPUT"
               echo 'rotation_from_generation=' >> "$GITHUB_OUTPUT"
               echo 'rotation_to_generation=' >> "$GITHUB_OUTPUT"
               echo 'presenter_changed=false' >> "$GITHUB_OUTPUT"
