@@ -386,23 +386,33 @@ if [[ "$infrastructure_only" == true ]]; then
   echo "Prepared infrastructure-only agent assembly; the existing published Runtime asset remains the sole bootstrap source"
 fi
 
+app_state="$(deploy_aws cloudformation describe-stacks --stack-name "$PHASE0_APP_STACK" --output json)"
+app_api_id="$(jq -er '.Stacks[0].Outputs[] | select(.OutputKey == "ApiUrl") | .OutputValue | capture("https://(?<id>[a-z0-9]+)\\.execute-api\\.").id' <<<"$app_state")"
+
 if [[ "$infrastructure_only" == true && "$fresh_stack" == false ]]; then
-  # CDK now synthesizes the active Opus model, while the existing
-  # publisher-owned Runtime may still be represented by a historic Sonnet
-  # literal in CloudFormation.  Preserve that one literal before CDK prepares
-  # the reconciliation so the change-set guard sees no Runtime mutation.
+  # The existing stack's application binding is part of the Runtime identity
+  # boundary. Do not let a changed app stack or an accidental parameter update
+  # pass through as an ordinary adapter reconciliation.
+  existing_app_api_id="$(stack_parameter AppHttpApiId <<<"$stack_state")"
+  [[ "$existing_app_api_id" == "$app_api_id" ]] || {
+    echo "Existing agent AppHttpApiId parameter differs from the deployed app API" >&2
+    exit 1
+  }
+
+  # CDK's clean candidate still contains the current qualification scope and
+  # active Runtime settings. For an existing stack, replace only its temporary
+  # assembly Runtime with the exact authenticated deployed CloudFormation
+  # object. This preserves every publisher-owned field, not just the model
+  # seed, while the checked template and hash remain the deployment authority.
   previous_template="$RUNNER_TEMP/agent-previous-template.json"
   deploy_aws cloudformation get-template --stack-name "$stack" --template-stage Original --output json |
     jq -er '.TemplateBody | if type == "string" then fromjson else . end' >"$previous_template"
   candidate_path="$assembly/$candidate_template"
   preserved_template="$candidate_path.preserved"
-  node talk/scripts/preserve-agent-model-seed.mjs "$previous_template" "$candidate_path" >"$preserved_template"
+  node talk/scripts/preserve-agent-model-seed.mjs "$previous_template" "$candidate_path" "$existing_app_api_id" "$app_api_id" >"$preserved_template"
   mv "$preserved_template" "$candidate_path"
-  echo "Preserved the existing Runtime model seed for infrastructure-only reconciliation"
+  echo "Preserved the exact deployed Runtime for infrastructure-only reconciliation"
 fi
-
-app_state="$(deploy_aws cloudformation describe-stacks --stack-name "$PHASE0_APP_STACK" --output json)"
-app_api_id="$(jq -er '.Stacks[0].Outputs[] | select(.OutputKey == "ApiUrl") | .OutputValue | capture("https://(?<id>[a-z0-9]+)\\.execute-api\\.").id' <<<"$app_state")"
 
 published_version=""
 published_code_revision=""

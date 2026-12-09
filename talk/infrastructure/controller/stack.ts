@@ -13,6 +13,7 @@ import * as route53 from "aws-cdk-lib/aws-route53";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
 import { DemoStack } from "../src/stacks.js";
+import referenceDescriptor from "../../scripts/faulty-reference.json" with { type: "json" };
 
 const ACCOUNT = "027224425948";
 const REGION = "us-east-1";
@@ -36,10 +37,19 @@ const INVENTORY_DENIED_ROLE_ARN = `arn:aws:iam::${ACCOUNT}:role/IncidentTriageDe
 const INVENTORY_READ_DENY_POLICY_ARN = `arn:aws:iam::${ACCOUNT}:policy/IncidentTriageDemoInventoryReadDeny`;
 const INVENTORY_VARIANTS_MANIFEST_BUCKET = "cdk-evaltalk-assets-027224425948-us-east-1";
 const EVIDENCE_BUCKET_NAME = `incident-triage-demo-evidence-${ACCOUNT}-${REGION}`;
-const FAULTY_CONFIGURATION_OBJECTS = [
+const HISTORICAL_FAULTY_CONFIGURATION_OBJECTS = [
   `arn:aws:s3:::${INVENTORY_VARIANTS_MANIFEST_BUCKET}/agent-reference/7febe979fa1365360983d886f9d1dc78b55d9bde91a6fe7357e5f9fd97d2d7a7.json`,
   `arn:aws:s3:::${INVENTORY_VARIANTS_MANIFEST_BUCKET}/agent-reference/8128392c1e4909fcbceb1f2cee39906c97c86c105b8142c9f7d0a191786a1372.json`,
   `arn:aws:s3:::${INVENTORY_VARIANTS_MANIFEST_BUCKET}/agent-reference/89df126e9bf07a4b19bbd77b6f786e9932fd3d126772bc3f860262766358c5c8.json`,
+];
+const activeFaultyConfiguration = referenceDescriptor.configuration;
+if (activeFaultyConfiguration.bucket !== INVENTORY_VARIANTS_MANIFEST_BUCKET ||
+    !/^agent-reference\/[0-9a-f]{64}\.json$/.test(activeFaultyConfiguration.key)) {
+  throw new Error("faulty-reference descriptor must identify one exact agent-reference JSON object");
+}
+const FAULTY_CONFIGURATION_OBJECTS = [
+  ...HISTORICAL_FAULTY_CONFIGURATION_OBJECTS,
+  `arn:aws:s3:::${activeFaultyConfiguration.bucket}/${activeFaultyConfiguration.key}`,
 ];
 // Qualification stages are immutable under the artifact SHA-256 directory.
 // IAM's single-character wildcard keeps that directory depth and the final

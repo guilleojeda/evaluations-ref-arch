@@ -36,21 +36,31 @@ function routeScript() {
   return match[1].replace(/^ {10}/gm, '');
 }
 
-function runAgentDispatch() {
+function runDispatch({ component = 'agent', ref = demoRef, rotationFrom = '', rotationTo = '' } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'phase20-route-'));
   const output = join(directory, 'route-output');
   const rendered = routeScript()
     .replaceAll('${{ github.event_name }}', 'workflow_dispatch')
-    .replaceAll('${{ github.ref }}', demoRef)
+    .replaceAll('${{ github.ref }}', ref)
     .replaceAll('${{ github.sha }}', 'a'.repeat(40));
   const result = spawnSync('bash', ['-euo', 'pipefail', '-c', rendered], {
     cwd: new URL('..', import.meta.url).pathname,
     encoding: 'utf8',
-    env: { ...process.env, GITHUB_OUTPUT: output, DISPATCH_COMPONENT: 'agent' },
+    env: {
+      ...process.env,
+      GITHUB_OUTPUT: output,
+      DISPATCH_COMPONENT: component,
+      DISPATCH_ROTATION_FROM: rotationFrom,
+      DISPATCH_ROTATION_TO: rotationTo,
+    },
   });
   const outputText = existsSync(output) ? readFileSync(output, 'utf8') : '';
   rmSync(directory, { recursive: true, force: true });
   return { result, outputText };
+}
+
+function runAgentDispatch(options = {}) {
+  return runDispatch({ component: 'agent', ...options });
 }
 
 function makeRepository() {
@@ -139,6 +149,49 @@ test('normal agent dispatch and changed-file routing remain observable', () => {
   requireMatch(dispatch.outputText, /qualification_required=true/, 'normal agent dispatch must enter qualification');
   requireMatch(dispatch.outputText, /reconcile_after_gate=true/, 'normal agent dispatch must reconcile the existing stack after publication');
   requireMatch(routeScript(), /affected-stacks\.mjs/, 'pushes must use the changed-file selector');
+});
+
+test('manual agent infrastructure recovery reuses the checked agent matrix without qualification', () => {
+  const dispatch = runDispatch({ component: 'agent-infrastructure' });
+  assert.equal(dispatch.result.status, 0, dispatch.result.stderr);
+  requireMatch(dispatch.outputText, /components=\["agent"\]/);
+  requireMatch(dispatch.outputText, /check_components=\[\]/);
+  requireMatch(dispatch.outputText, /agent_components=\["agent"\]/);
+  requireMatch(dispatch.outputText, /deploy_components=\["agent"\]/);
+  requireMatch(dispatch.outputText, /agent_infrastructure_only=true/);
+  requireMatch(dispatch.outputText, /qualification_required=false/);
+  requireMatch(dispatch.outputText, /reconcile_after_gate=false/);
+  requireMatch(dispatch.outputText, /operation=normal/);
+
+  const wrongRef = runDispatch({ component: 'agent-infrastructure', ref: 'refs/heads/main' });
+  assert.notEqual(wrongRef.result.status, 0, 'infrastructure recovery must reject non-release refs');
+  assert.match(wrongRef.result.stderr, /only allowed on refs\/heads\/demo-deploy/);
+
+  const rotated = runDispatch({ component: 'agent-infrastructure', rotationFrom: 'generation-a', rotationTo: 'generation-b' });
+  assert.notEqual(rotated.result.status, 0, 'infrastructure recovery must reject app credential rotation');
+  assert.match(rotated.result.stderr, /cannot combine with credential rotation/);
+});
+
+test('infrastructure recovery skips ZIP publication, evaluation, endpoint publication, and post-publication reconcile', () => {
+  const deploy = jobs()['deploy'];
+  const evaluate = jobs()['evaluate-agent'];
+  const publication = jobs()['publish-repaired'];
+  const reconciliation = jobs()['reconcile-agent'];
+  const assetStep = steps(deploy).find((block) => /Resolve the checked agent file asset/.test(block));
+  const publishStep = steps(deploy).find((block) => /Publish and verify the checked agent file asset/.test(block));
+  assert.ok(assetStep && publishStep, 'the existing agent asset steps must remain explicit');
+  requireMatch(assetStep, /agent_infrastructure_only.*!=.*true/,
+    'infrastructure recovery must not resolve or upload a new Runtime asset');
+  requireMatch(publishStep, /agent_infrastructure_only.*!=.*true/,
+    'infrastructure recovery must not publish a Runtime ZIP');
+  requireMatch(deploy, /PHASE20_AGENT_INFRASTRUCTURE_ONLY: \$\{\{ needs\.route\.outputs\.agent_infrastructure_only \}\}/,
+    'infrastructure recovery must use the existing deploy-agent infrastructure-only switch');
+  requireMatch(evaluate, /qualification_required == 'true'/,
+    'evaluation must remain limited to qualified normal agent dispatches');
+  requireMatch(publication, /needs\.evaluate-agent\.result == 'success'/,
+    'protected publication must remain gated by successful evaluation');
+  requireMatch(reconciliation, /reconcile_after_gate == 'true'/,
+    'post-publication reconciliation must remain limited to normal protected publication');
 });
 
 test('documentation-only changes stay outside consumed runtime and evaluation inputs', () => {

@@ -687,7 +687,7 @@ class CapturedEvidenceTests(unittest.TestCase):
                 resource="inventory", start="2026-11-13T10:01:00.000Z", end="2026-11-13T10:02:00.000Z",
                 metric="Invocations", period_seconds=60,
             )
-            self.assertEqual("complete", result["completeness"])
+            self.assertEqual("partial", result["completeness"])
             self.assertIn('"Values": [0]', rendered(result))
             self.assertNotIn("unavailable", result.get("errors", []))
 
@@ -734,6 +734,16 @@ class CapturedEvidenceTests(unittest.TestCase):
             self.assertEqual("complete", result["completeness"])
             self.assertFalse(result.get("gaps"))
             self.assertFalse(result.get("errors"))
+            self.assertIn(result.get("observations", []), ([], None))
+
+            empty["metrics"] = source_entry(["inventory"], [], query=all_metric_query())
+            path = Path(directory) / "empty-metrics.json"
+            write_fixture(path, empty)
+            result = self.load(path, CUTOFF_TWO).read_metrics(
+                resource="inventory", start=START, end=END, metric="Throttles",
+            )
+            self.assertEqual("partial", result["completeness"])
+            self.assertNotIn("metric points have bucket times", " ".join(result.get("gaps", [])))
             self.assertIn(result.get("observations", []), ([], None))
 
     def test_out_of_scope_resource_is_a_visible_gap_and_supported_aliases_match_live_bounds(self):
