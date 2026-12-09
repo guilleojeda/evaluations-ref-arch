@@ -367,7 +367,7 @@ test('fresh qualification preparation creates its root and fails safely on malfo
     assert.notEqual(malformed.status, 0, 'malformed preparation must fail the step');
     assert.match(malformed.stderr, /failed before evaluation/);
     assert.doesNotMatch(malformed.stderr, /private preparation detail/);
-    assert.match(readFileSync(join(qualificationRoot, 'qualification.stderr.log'), 'utf8'), /failed before evaluation/);
+    assert.match(readFileSync(join(qualificationRoot, 'qualification.stderr.log'), 'utf8'), /private preparation detail/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -451,6 +451,7 @@ jobs:
           if [[ "$prepare_status" -ne 0 ]] || ! jq -e '.status == "prepared" and (.artifact_sha256 | test("^[0-9a-f]{64}$"))' "$result" >/dev/null 2>/dev/null; then
             [[ "$prepare_status" -ne 0 ]] || prepare_status=2
             printf 'Qualification preparation failed before evaluation (status=%s).\n' "$prepare_status" > "$QUALIFICATION_ROOT/qualification.stderr.log"
+            cat "$QUALIFICATION_ROOT/preparation.stderr.log" "$result" >> "$QUALIFICATION_ROOT/qualification.stderr.log"
             echo "Qualification preparation failed before evaluation (status=$prepare_status)." >&2
             exit "${prepare_status:-2}"
           fi
