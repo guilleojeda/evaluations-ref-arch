@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -183,7 +184,7 @@ class AudienceSummaryTests(unittest.TestCase):
         self.assertIn('--trace "$INPUT_ROOT/original-trace.json"', workflow)
         self.assertIn('--safe-output --result "$GATE_ROOT/audience-row.json"', workflow)
         self.assertIn("python ref-arch/examples/live-denial/strands_denial_io.py summary", workflow)
-        audience_section = workflow.split("  audience-case-gate:", 1)[1].split("  publish-repaired:", 1)[0]
+        audience_section = re.search(r"^  audience-case-gate:\n(?:    [^\n]*\n|\n)+", workflow, re.M).group()
         self.assertNotIn("scripts/early_audience_gate.py", audience_section)
         self.assertNotIn("tar -xzf", audience_section)
         self.assertIn("needs: [route, check-agent, audience-case-gate]", workflow)
