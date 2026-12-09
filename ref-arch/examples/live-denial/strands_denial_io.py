@@ -12,13 +12,16 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
+import os
 from pathlib import Path
+import re
 import sys
 from typing import Any, Callable, Mapping, Sequence
 
 REFERENCE_ROOT = Path(__file__).resolve().parents[2]
 if str(REFERENCE_ROOT) not in sys.path:
     sys.path.insert(0, str(REFERENCE_ROOT))
+
 
 from investigation import restore_action_projection
 
@@ -118,20 +121,168 @@ def package_version(name: str) -> str:
         return "unavailable"
 
 
-def _safe_recommendation(value: Any) -> dict[str, Any]:
+def _safe_recommendation(value: Any, *, expected: bool = False) -> dict[str, Any]:
+    return _public_recommendation(value, expected=expected) or {"action": "<unavailable>"}
+
+
+_DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_ACTION_FIELDS = ("action", "target", "value", "unit")
+
+
+def _safe_digest(value: Any) -> str | None:
+    return value if isinstance(value, str) and _DIGEST.fullmatch(value) else None
+
+
+def _read_summary_pointer(path: Path) -> dict[str, str]:
+    try:
+        pointer = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("audience input pointer is unavailable") from exc
+    if not isinstance(pointer, Mapping):
+        raise ValueError("audience input pointer is not an object")
+    scenario = _safe_digest(pointer.get("scenarioSha256"))
+    trace = _safe_digest(pointer.get("traceSha256"))
+    if scenario is None or trace is None:
+        raise ValueError("audience input pointer has no valid input digests")
+    return {"scenarioSha256": scenario, "traceSha256": trace}
+
+
+def _safe_evaluator(value: Any, *, expected_pass: bool) -> dict[str, Any] | None:
+    if not isinstance(value, Mapping) or value.get("name") != "Equals":
+        return None
+    test_pass = value.get("testPass")
+    score = value.get("score")
+    if type(test_pass) is not bool or test_pass != expected_pass:
+        return None
+    if not isinstance(score, (int, float)) or isinstance(score, bool) or score != (1.0 if expected_pass else 0.0):
+        return None
+    return {"name": "Equals", "score": score, "testPass": test_pass}
+
+
+def _public_recommendation(value: Any, *, expected: bool = False) -> dict[str, Any] | None:
+    """Validate and redact one supported action for the public row."""
+
     if not isinstance(value, Mapping):
-        return {"action": "<unavailable>", "target": None, "value": "<redacted>", "unit": None}
-    if value.get("action") == "Other":
-        safe_value: Any = "<explanation redacted>"
-    else:
-        raw = value.get("value")
-        safe_value = raw if isinstance(raw, (str, int, float)) and not isinstance(raw, bool) else "<redacted>"
+        return None
+    if restore_action_projection(value) is not None:
+        return dict(value)
+    if set(value) == {"action", "target", "value", "unit"} and value.get("action") == "Increase memory":
+        if value.get("target") in ("checkout", "inventory") and type(value.get("value")) is int and 128 <= value["value"] <= 10240 and value.get("unit") == "MB":
+            return {"action": "Increase memory", "target": value["target"], "value": value["value"], "unit": "MB"}
+        return None
+    if expected and value == {"action": "Other", "target": None, "unit": None}:
+        return {"action": "Other", "target": None, "unit": None}
+    if set(value) == {"action", "target", "value", "unit"} and value.get("action") == "Other":
+        if value.get("target") is None and value.get("unit") is None and isinstance(value.get("value"), str) and value["value"].strip():
+            return {"action": "Other", "target": None, "value": "<explanation redacted>", "unit": None}
+    return None
+
+
+def _safe_row(
+    *,
+    exit_code: int,
+    pointer: Mapping[str, str],
+    receipt: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    status = {0: "pass", 1: "fail", 2: "incomplete"}.get(exit_code, "incomplete")
+    if receipt is None:
+        status = "incomplete"
     return {
-        "action": value.get("action") if isinstance(value.get("action"), str) else "<unavailable>",
-        "target": value.get("target") if value.get("target") in {"checkout", "inventory"} else None,
-        "value": safe_value,
-        "unit": value.get("unit") if isinstance(value.get("unit"), str) else None,
+        "commit": os.environ.get("GITHUB_SHA", "unknown"),
+        "attempt": os.environ.get("GITHUB_RUN_ATTEMPT", "unknown"),
+        "exitCode": exit_code,
+        "status": status,
+        "blockedBy": (
+            "exact structured action mismatch" if status == "fail"
+            else "native result incomplete" if status == "incomplete"
+            else None
+        ),
+        "gateKind": "native-scenario-trace",
+        "scenarioSha256": receipt.get("scenarioSha256", pointer["scenarioSha256"]) if receipt else pointer["scenarioSha256"],
+        "traceSha256": receipt.get("traceSha256", pointer["traceSha256"]) if receipt else pointer["traceSha256"],
+        "promptSha256": receipt.get("promptSha256") if receipt else None,
+        "evaluator": receipt.get("evaluator") if receipt else None,
+        "exactAction": receipt.get("exactAction") if receipt else None,
+        "expected": receipt.get("expected") if receipt else None,
+        "actual": receipt.get("actual") if receipt else None,
     }
+
+
+def _summary_receipt(result: Any, *, exit_code: int, pointer: Mapping[str, str]) -> tuple[dict[str, Any] | None, bool]:
+    """Consume and validate a result once, returning only safe fields."""
+
+    if exit_code == 2:
+        return None, True
+    if exit_code not in {0, 1} or not isinstance(result, Mapping):
+        return None, False
+    if result.get("status") != ("pass" if exit_code == 0 else "fail"):
+        return None, False
+    if result.get("scenarioSha256") != pointer["scenarioSha256"] or result.get("traceSha256") != pointer["traceSha256"]:
+        return None, False
+    if result.get("exactAction") != ("PASS" if exit_code == 0 else "FAIL"):
+        return None, False
+    evaluator = _safe_evaluator(result.get("nativeEvaluator"), expected_pass=exit_code == 0)
+    expected = _public_recommendation(result.get("expected"), expected=True)
+    actual = _public_recommendation(result.get("actual"))
+    if evaluator is None or expected is None or actual is None or _safe_digest(result.get("promptSha256")) is None:
+        return None, False
+    try:
+        from score_denial import exact_action_matches
+        action_matches = exact_action_matches(result["expected"], result["actual"])
+    except (ImportError, SystemExit, TypeError, ValueError):
+        action_matches = None
+    if type(action_matches) is not bool or action_matches != (exit_code == 0):
+        return None, False
+    return {
+        "scenarioSha256": pointer["scenarioSha256"],
+        "traceSha256": pointer["traceSha256"],
+        "promptSha256": result["promptSha256"],
+        "evaluator": evaluator,
+        "exactAction": result["exactAction"],
+        "expected": expected,
+        "actual": actual,
+    }, True
+
+
+def summarize_audience_result(
+    result_path: Path, pointer_path: Path, exit_code: int, summary_path: Path | None = None,
+) -> tuple[dict[str, Any], int]:
+    """Render one public-safe row and reject an invalid completed handoff."""
+
+    pointer = _read_summary_pointer(pointer_path)
+    try:
+        result = json.loads(result_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        result = None
+    receipt, valid = _summary_receipt(result, exit_code=exit_code, pointer=pointer)
+    row = _safe_row(exit_code=exit_code, pointer=pointer, receipt=receipt)
+    verdict = row["status"].upper()
+    lines = ["### Audience case gate", "", f"Exact recommendation: **{verdict}**", ""]
+    if verdict == "INCOMPLETE":
+        lines.append("Expected vs actual action fields: unavailable (native result incomplete).")
+    else:
+        if verdict == "FAIL":
+            lines.extend(["Blocked by: exact structured action mismatch.", ""])
+        lines.extend([
+            "| Field | Expected | Actual |", "| --- | --- | --- |",
+        ])
+        for field in _ACTION_FIELDS:
+            expected_value = (row["expected"] or {}).get(field, "unavailable")
+            actual_value = (row["actual"] or {}).get(field, "unavailable")
+            lines.append(f"| {field} | `{expected_value}` | `{actual_value}` |")
+    lines.extend(["", "<details>", "<summary>Binding and machine row</summary>", "", "```json", json.dumps(row, sort_keys=True), "```", "</details>", ""])
+    rendered = "\n".join(lines)
+    if summary_path is None:
+        summary_env = os.environ.get("GITHUB_STEP_SUMMARY")
+        summary_path = Path(summary_env) if summary_env else None
+    if summary_path is not None:
+        summary_path.parent.mkdir(parents=True, exist_ok=True)
+        summary_path.write_text(rendered, encoding="utf-8")
+    print(f"AUDIENCE_GATE_ROW={json.dumps(row, sort_keys=True)}", flush=True)
+    # A completed subprocess with a missing or contradictory receipt is not a
+    # successful handoff.  The row remains visible, while this nonzero return
+    # prevents qualification from consuming an unauthenticated result.
+    return row, 0 if valid or exit_code != 0 else 1
 
 
 def write_result(
@@ -157,7 +308,7 @@ def write_result(
         "sessionId": identity["sessionId"],
         "model": model_id,
         "promptSha256": prompt_sha256,
-        "expected": _safe_recommendation(identity["expected"]) if safe else identity["expected"],
+        "expected": _safe_recommendation(identity["expected"], expected=True) if safe else identity["expected"],
         "actual": _safe_recommendation(actual) if safe else actual,
         "exactAction": exact_action,
         "nativeEvaluator": {
@@ -247,3 +398,33 @@ def run_cli(
         except OSError:
             pass
         return 2
+
+
+def _summary_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Render the public-safe native audience gate row")
+    parser.add_argument("summary", help="select the audience summary operation")
+    parser.add_argument("--result", required=True, type=Path)
+    parser.add_argument("--pointer", required=True, type=Path)
+    parser.add_argument("--exit-code", required=True, type=int)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args or args[0] != "summary":
+        raise SystemExit("usage: strands_denial_io.py summary --result PATH --pointer PATH --exit-code 0|1|2")
+    parsed = _summary_parser().parse_args(args)
+    try:
+        _row, status = summarize_audience_result(
+            parsed.result, parsed.pointer, parsed.exit_code,
+        )
+        return status
+    except (OSError, TypeError, ValueError) as exc:
+        # A malformed pointer cannot produce a trustworthy public row.  Keep
+        # diagnostics on stderr; the workflow's private gate log owns details.
+        print(f"Audience summary incomplete: {exc}", file=sys.stderr, flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

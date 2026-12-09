@@ -35,6 +35,7 @@ only for the fresh inference path.
 - [Reference architecture and runnable examples](ref-arch/README.md)
 - [Adapt the evaluation to another reviewed case](ref-arch/adapt-evaluations.md)
 - [Public example workflow](.github/workflows/public-example.yml)
+- [Release workflow: native Strands check, package qualification and protected publication](.github/workflows/deploy.yml)
 
 ## Operate the talk
 

@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -132,6 +134,41 @@ class PrepareAudienceGateTests(unittest.TestCase):
         pointer = json.loads((self.output / "audience-input.json").read_text(encoding="utf-8"))
         with self.assertRaisesRegex(self.module.AudiencePreparationError, "sha256"):
             self.module._validate_archive(pointer, archive)
+
+    def test_verify_can_extract_only_the_verified_native_pair(self) -> None:
+        self.module.prepare(self._args())
+        extracted = self.root / "extracted"
+        self.assertEqual(
+            self.module.main([
+                "verify", "--archive", str(self.output / "staging.tar.gz"),
+                "--pointer", str(self.output / "audience-input.json"),
+                "--extract-root", str(extracted),
+            ]),
+            0,
+        )
+        self.assertEqual(
+            {path.name for path in extracted.iterdir()},
+            {"denial-case.json", "original-trace.json"},
+        )
+        self.assertEqual(
+            json.loads((extracted / "denial-case.json").read_text(encoding="utf-8"))["scenario_id"],
+            "scenario-opaque-1234",
+        )
+
+    def test_fetch_reads_only_the_pinned_bucket_and_returns_public_digests(self):
+        built = self.module.prepare(self._args())
+        pointer = self.output / "audience-input.json"
+        bucket = json.loads(pointer.read_text())["bucket"]
+        client = Mock()
+        target = self.root / "new-inputs"
+        with self.assertRaisesRegex(self.module.AudiencePreparationError, "evidence bucket"):
+            self.module.fetch_inputs(client, pointer, "other-bucket", target)
+        client.get_object.assert_not_called()
+        client.get_object.return_value = {"Body": io.BytesIO((self.output / "staging.tar.gz").read_bytes())}
+        result = self.module.fetch_inputs(client, pointer, bucket, target)
+        client.get_object.assert_called_once_with(Bucket=bucket, Key=built["s3Key"], ChecksumMode="ENABLED")
+        self.assertEqual(result, {k: built[k] for k in ("archiveSha256", "scenarioSha256", "traceSha256")})
+        self.assertEqual((target / "original-trace.json").read_bytes(), self.fixture.trace.read_bytes())
 
     def test_publish_command_is_local_and_content_addressed(self) -> None:
         self.module.prepare(self._args())

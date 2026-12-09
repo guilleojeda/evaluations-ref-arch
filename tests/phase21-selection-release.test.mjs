@@ -1,16 +1,28 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 const workflow = readFileSync(new URL('../.github/workflows/deploy.yml', import.meta.url), 'utf8');
 
-test('both selector promotions use the ordinary push routes and a mixed prompt change still requires qualification', (t) => {
-  const repo = mkdtempSync(join(tmpdir(), 'agent-selection-promotions-'));
+function workflowJob(name) {
+  const match = workflow.match(new RegExp(`^  ${name}:\\n([\\s\\S]*?)(?=^  [\\w-]+: *$|(?![\\s\\S]))`, 'm'));
+  assert.ok(match, `workflow is missing the ${name} job`);
+  return match[1];
+}
+
+function verificationScript(name) {
+  const path = new URL(`../talk/scripts/${name}`, import.meta.url);
+  assert.ok(existsSync(path), `${name} must be a maintained verification entry point`);
+  return readFileSync(path, 'utf8');
+}
+
+function makeRoutingFixture(t, prefix = 'agent-selection-route-') {
+  const repo = mkdtempSync(join(tmpdir(), `${prefix}repo-`));
   t.after(() => rmSync(repo, { recursive: true, force: true }));
-  const outputDir = mkdtempSync(join(tmpdir(), 'selector-route-output-'));
+  const outputDir = mkdtempSync(join(tmpdir(), `${prefix}output-`));
   t.after(() => rmSync(outputDir, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
   git('init', '--quiet');
@@ -38,7 +50,16 @@ test('both selector promotions use the ordinary push routes and a mixed prompt c
       .replaceAll('${{ github.sha }}', head);
     const outputFile = join(outputDir, head);
     execFileSync('bash', ['-euo', 'pipefail', '-c', shell], {
-      cwd: repo, env: { ...process.env, GITHUB_OUTPUT: outputFile, GITHUB_SHA: head },
+      cwd: repo,
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: outputFile,
+        GITHUB_SHA: head,
+        ROUTE_EVENT_NAME: 'push',
+        ROUTE_REF: 'refs/heads/demo-deploy',
+        ROUTE_SHA: head,
+        ROUTE_BEFORE: base,
+      },
     });
     return Object.fromEntries(readFileSync(outputFile, 'utf8').trim().split('\n').map((line) => {
       const split = line.indexOf('=');
@@ -46,6 +67,156 @@ test('both selector promotions use the ordinary push routes and a mixed prompt c
     }));
   }
 
+  return { commit, pushRoute, git };
+}
+
+function assertNoQualificationOrPublication(route, description) {
+  assert.deepEqual(JSON.parse(route.deploy_components), [], `${description} must not select a deploy job`);
+  assert.equal(route.qualification_required, 'false', `${description} must not enter qualification`);
+}
+
+test('moving a released input to a documentation path still routes its removal', (t) => {
+  const { commit, pushRoute, git } = makeRoutingFixture(t);
+  const base = commit({ 'ref-arch/prompt.py': 'candidate source' });
+  git('mv', 'ref-arch/prompt.py', 'retired-prompt.md');
+  const head = commit({});
+  assert.match(git('diff', '-M', '--name-status', base, head), /^R100\s/);
+  assert.equal(pushRoute(base, head).qualification_required, 'true');
+});
+
+test('presenter-only changes select the portable presenter check without component release work', (t) => {
+  const { commit, pushRoute } = makeRoutingFixture(t, 'presenter-only-');
+  const base = commit({ 'README.md': 'baseline' });
+  const candidate = commit({ 'talk/scripts/download-case.py': 'presenter-only validation' });
+  const route = pushRoute(base, candidate);
+
+  assert.equal(route.presenter_changed, 'true', 'download-case.py must select the portable presenter check');
+  const presenterCheck = workflowJob('presenter-check');
+  assert.match(presenterCheck, /needs\.route\.outputs\.presenter_changed == 'true'/,
+    'presenter_changed must run the portable presenter check job');
+  assert.match(presenterCheck, /npm run verify:presenter/,
+    'presenter check must invoke its maintained verification command');
+  assert.match(verificationScript('verify-presenter.sh'), /portable-presenter-layout\.test\.mjs/,
+    'presenter verification must execute the portable presenter tests');
+  assert.deepEqual(JSON.parse(route.check_components), [],
+    'presenter-only changes must not build unrelated app/controller components');
+  assert.deepEqual(JSON.parse(route.agent_components), [],
+    'presenter-only changes must not package or check the agent');
+  assertNoQualificationOrPublication(route, 'presenter-only changes');
+});
+
+test('agent validation-only changes select their owning check without a release route', (t) => {
+  const { commit, pushRoute } = makeRoutingFixture(t, 'agent-validation-');
+  const base = commit({ 'README.md': 'baseline' });
+  const candidate = commit({ 'tests/phase4_agent_runtime_test.py': 'agent validation only' });
+  const route = pushRoute(base, candidate);
+
+  assert.equal(route.presenter_changed, 'false', 'agent validation must not select the presenter check');
+  const agentCheck = workflowJob('check-agent');
+  assert.match(agentCheck, /npm run verify:agent/,
+    'the selected agent check must invoke its maintained verification command');
+  assert.match(verificationScript('verify-agent.sh'), /discover -s tests -p '\*_test\.py'/,
+    'agent verification must execute the phase 4 runtime validation');
+  assert.deepEqual(JSON.parse(route.check_components), [],
+    'agent-owned validation must not build unrelated app/controller components');
+  assert.deepEqual(JSON.parse(route.agent_components), ['agent'],
+    'agent-owned validation must select the ARM64 agent check');
+  assertNoQualificationOrPublication(route, 'agent-owned validation');
+});
+
+test('the live OIDC verifier remains a shared release input', (t) => {
+  const { commit, pushRoute } = makeRoutingFixture(t, 'oidc-release-');
+  const base = commit({ 'README.md': 'baseline' });
+  const candidate = commit({ 'tests/phase0-oidc.test.mjs': 'live OIDC verifier' });
+  const route = pushRoute(base, candidate);
+
+  assert.deepEqual(JSON.parse(route.check_components).sort(), ['app', 'controller'],
+    'the live OIDC verifier must retain app/controller checks');
+  assert.deepEqual(JSON.parse(route.agent_components), ['agent'],
+    'the live OIDC verifier must retain the ARM64 agent check');
+  assert.deepEqual(JSON.parse(route.deploy_components).sort(), ['app', 'controller'],
+    'the live OIDC verifier must remain a release input for app/controller lanes');
+  assert.equal(route.qualification_required, 'true',
+    'the live OIDC verifier must retain the agent qualification route');
+});
+
+test('adapter plus validation changes remain agent-infrastructure-only', (t) => {
+  const { commit, pushRoute } = makeRoutingFixture(t, 'adapter-validation-');
+  const base = commit({ 'README.md': 'baseline' });
+  const candidate = commit({
+    'talk/agent/alarm_adapter.py': 'adapter change',
+    'tests/phase4_agent_runtime_test.py': 'agent validation only',
+  });
+  const route = pushRoute(base, candidate);
+
+  assert.deepEqual(JSON.parse(route.check_components), [],
+    'adapter plus agent validation must not build unrelated app/controller components');
+  assert.deepEqual(JSON.parse(route.agent_components), ['agent'],
+    'adapter plus agent validation must select the ARM64 agent check');
+  assert.deepEqual(JSON.parse(route.deploy_components), ['agent'],
+    'adapter plus agent validation must retain the infrastructure-only agent deployment');
+  assert.equal(route.agent_infrastructure_only, 'true',
+    'validation-only test files must not defeat the adapter infrastructure fast path');
+  assert.equal(route.qualification_required, 'false',
+    'adapter plus agent validation must not enter qualification');
+});
+
+test('a real prompt plus validation change still requires qualification', (t) => {
+  const { commit, pushRoute } = makeRoutingFixture(t, 'prompt-validation-');
+  const base = commit({ 'README.md': 'baseline' });
+  const candidate = commit({
+    'ref-arch/prompt.py': 'new candidate source',
+    'tests/phase4_agent_runtime_test.py': 'agent validation with candidate',
+  });
+  const route = pushRoute(base, candidate);
+
+  assert.deepEqual(JSON.parse(route.check_components), [],
+    'prompt plus agent validation must not build unrelated app/controller components');
+  assert.deepEqual(JSON.parse(route.agent_components), ['agent'],
+    'prompt plus agent validation must select the ARM64 agent check');
+  assert.deepEqual(JSON.parse(route.deploy_components), [],
+    'prompt plus agent validation must defer agent deployment until qualification/publication');
+  assert.equal(route.agent_infrastructure_only, 'false',
+    'a prompt change must not use the infrastructure-only path');
+  assert.equal(route.qualification_required, 'true',
+    'a real prompt change must retain qualification when a validation test is present');
+});
+
+test('an app release keeps its deploy route when an agent validation test changes with it', (t) => {
+  const { commit, pushRoute } = makeRoutingFixture(t, 'app-with-agent-test-');
+  const base = commit({ 'README.md': 'baseline' });
+  const route = pushRoute(base, commit({
+    'talk/app/src/inventory.ts': 'app runtime',
+    'tests/phase4_agent_runtime_test.py': 'agent validation',
+    'talk/scripts/download-case.py': 'presenter check',
+  }));
+
+  assert.deepEqual(JSON.parse(route.check_components), ['app']);
+  assert.deepEqual(JSON.parse(route.agent_components), ['agent']);
+  assert.deepEqual(JSON.parse(route.deploy_components), ['app']);
+  assert.equal(route.qualification_required, 'false');
+  assert.equal(route.presenter_changed, 'true');
+});
+
+test('ordinary app and controller validation changes run checks without hosted release work', (t) => {
+  const { commit, pushRoute } = makeRoutingFixture(t, 'ordinary-component-test-');
+  let base = commit({ 'README.md': 'baseline' });
+  const app = pushRoute(base, commit({ 'tests/phase1-deploy.test.mjs': 'app validation' }));
+  assert.deepEqual(JSON.parse(app.check_components), ['app']);
+  assert.deepEqual(JSON.parse(app.agent_components), []);
+  assert.deepEqual(JSON.parse(app.deploy_components), []);
+  assert.equal(app.qualification_required, 'false');
+
+  base = commit({ 'README.md': 'next baseline' });
+  const controller = pushRoute(base, commit({ 'tests/phase2-controller-deploy.test.mjs': 'controller validation' }));
+  assert.deepEqual(JSON.parse(controller.check_components), ['controller']);
+  assert.deepEqual(JSON.parse(controller.agent_components), []);
+  assert.deepEqual(JSON.parse(controller.deploy_components), []);
+  assert.equal(controller.qualification_required, 'false');
+});
+
+test('existing mixed component promotion behavior remains unchanged', (t) => {
+  const { commit, pushRoute } = makeRoutingFixture(t, 'mixed-promotion-');
   const initial = commit({ 'ref-arch/prompt.py': 'faulty source' });
   const feature = commit({
     'talk/agent/alarm_adapter.py': 'route from selection',
@@ -57,15 +228,12 @@ test('both selector promotions use the ordinary push routes and a mixed prompt c
   assert.ok(JSON.parse(mixed.deploy_components).includes('controller'));
   assert.ok(!JSON.parse(mixed.deploy_components).includes('agent'));
   assert.equal(mixed.qualification_required, 'true');
-  assert.equal(mixed.reference_setup, 'false');
 
   const cleanup = commit({ 'talk/infrastructure/agent/stack.ts': 'selector settings only' });
   const infra = pushRoute(feature, cleanup);
   assert.deepEqual(JSON.parse(infra.deploy_components), ['agent']);
   assert.equal(infra.agent_infrastructure_only, 'true');
   assert.equal(infra.qualification_required, 'false');
-  assert.equal(infra.reconcile_after_gate, 'false');
-  assert.equal(infra.reference_setup, 'false');
 
   const newPrompt = commit({ 'ref-arch/prompt.py': 'changed candidate' });
   const withPrompt = pushRoute(feature, newPrompt);

@@ -50,10 +50,11 @@ test('the CI selector identifies component, shared, and documentation changes ac
   const controllerRelease = commit('talk/scripts/deploy-controller.sh');
   const oidcProbe = commit('.github/workflows/oidc-negative.yml');
   const releaseWorkflow = commit('.github/workflows/deploy.yml');
-  const submittedCase = commit('examples/live-denial/strands_denial.py');
-  const exactAction = commit('examples/live-denial/score_denial.py');
-  const caseSelection = commit('talk/scripts/early_audience_gate.py');
-  const nativeAudienceRegistration = commit('talk/scripts/prepare_audience_gate.py');
+  const submittedCase = commit('ref-arch/examples/inventory-denial/run.py');
+  const exactAction = commit('ref-arch/examples/live-denial/score_denial.py');
+  const caseSelection = commit('talk/scripts/prepare_audience_gate.py');
+  const qualificationScript = commit('talk/scripts/prepare_qualification.py');
+  const nativeAudienceRegistration = commit('talk/scripts/verify-talk-publication.ts');
   const referenceNotes = commit('ref-arch/README.md');
   const referencePrompt = commit('ref-arch/prompt.py');
   const referenceLock = commit('ref-arch/uv.lock');
@@ -80,8 +81,10 @@ test('the CI selector identifies component, shared, and documentation changes ac
   assert.deepEqual(affected(oidcProbe, releaseWorkflow), ['agent', 'app', 'controller']);
   assert.deepEqual(affected(releaseWorkflow, submittedCase), ['agent']);
   assert.deepEqual(affected(submittedCase, exactAction), ['agent']);
-  assert.deepEqual(affected(exactAction, caseSelection), ['agent']);
-  assert.deepEqual(affected(caseSelection, nativeAudienceRegistration), ['agent']);
+  assert.deepEqual(affected(exactAction, caseSelection), ['agent'],
+    'the hosted audience input owner remains an agent release input');
+  assert.deepEqual(affected(caseSelection, qualificationScript), ['agent']);
+  assert.deepEqual(affected(qualificationScript, nativeAudienceRegistration), ['agent']);
   assert.deepEqual({
     notes: affected(nativeAudienceRegistration, referenceNotes),
     prompt: affected(referenceNotes, referencePrompt),
@@ -92,4 +95,63 @@ test('the CI selector identifies component, shared, and documentation changes ac
 
   assert.deepEqual(affected(baseline, controller), ['app', 'controller'],
     'an earlier relevant change remains visible when comparing with the last successful revision');
+});
+
+test('the selector emits one route record for presenter, validation, and infrastructure changes', (t) => {
+  const repository = mkdtempSync(join(tmpdir(), 'demo-route-record-'));
+  t.after(() => rmSync(repository, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: repository, encoding: 'utf8' }).trim();
+  git('init', '--quiet');
+  git('config', 'user.name', 'CI fixture');
+  git('config', 'user.email', 'ci@example.invalid');
+  const commit = (files) => {
+    for (const [path, content] of Object.entries(files)) {
+      const destination = join(repository, path);
+      mkdirSync(dirname(destination), { recursive: true });
+      writeFileSync(destination, content);
+    }
+    git('add', '.');
+    git('-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'route fixture');
+    return git('rev-parse', 'HEAD');
+  };
+  const route = (base, candidate) => Object.fromEntries(execFileSync(process.execPath, [selector, '--route', base, candidate], {
+    cwd: repository,
+    encoding: 'utf8',
+  }).trim().split('\n').map((line) => {
+    const split = line.indexOf('=');
+    const raw = line.slice(split + 1);
+    let value = raw;
+    if (raw === 'true' || raw === 'false') value = raw === 'true';
+    else if (raw.startsWith('[')) value = JSON.parse(raw);
+    return [line.slice(0, split), value];
+  }));
+
+  const baseline = commit({ 'README.md': 'baseline' });
+  const presenter = commit({ 'talk/scripts/download-case.py': 'presenter' });
+  const presenterRoute = route(baseline, presenter);
+  assert.deepEqual(presenterRoute.deploy_components, []);
+  assert.equal(presenterRoute.presenter_changed, true);
+  assert.equal(presenterRoute.agent_infrastructure_only, false);
+  const validation = commit({ 'tests/phase4_agent_runtime_test.py': 'validation' });
+  const validationRoute = route(presenter, validation);
+  assert.deepEqual(validationRoute.agent_components, ['agent']);
+  assert.deepEqual(validationRoute.deploy_components, []);
+  assert.equal(validationRoute.qualification_required, false);
+  const adapter = commit({ 'talk/agent/alarm_adapter.py': 'adapter' });
+  const adapterRoute = route(validation, adapter);
+  assert.equal(adapterRoute.agent_infrastructure_only, true);
+  assert.deepEqual(adapterRoute.deploy_components, ['agent']);
+
+  const appVerifier = commit({ 'talk/scripts/verify-app.sh': 'app check' });
+  const appVerifierRoute = route(adapter, appVerifier);
+  assert.deepEqual(appVerifierRoute.check_components, ['app']);
+  assert.deepEqual(appVerifierRoute.deploy_components, []);
+  const presenterVerifier = commit({ 'talk/scripts/verify-presenter.sh': 'presenter check' });
+  const presenterVerifierRoute = route(appVerifier, presenterVerifier);
+  assert.equal(presenterVerifierRoute.presenter_changed, true);
+  assert.deepEqual(presenterVerifierRoute.deploy_components, []);
+  const exampleTest = commit({ 'ref-arch/examples/inventory-denial/test_public_example.py': 'example check' });
+  const exampleTestRoute = route(presenterVerifier, exampleTest);
+  assert.deepEqual(exampleTestRoute.agent_components, ['agent']);
+  assert.deepEqual(exampleTestRoute.deploy_components, []);
 });

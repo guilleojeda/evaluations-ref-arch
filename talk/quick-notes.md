@@ -98,7 +98,7 @@ Show **Expected**, **Actual** and **Native Equals** again. The case and trace ha
 
 1. Wait for **Access healthy** and alarm **OK**. Privately select **Repaired > Apply agent**. Verify **Next alarm** shows Repaired and **Publication identity > Prompt / model** matches the edited run. If the hashes differ, skip the claim that the same prompt is hosted.
 2. Activate one fresh denial. Share the new report and read its primary action. Recover privately and confirm **Access healthy** and **OK**.
-3. Open [the workflow](../.github/workflows/deploy.yml) at **Run the same audience Strands exact-action check**. Point to the `--scenario` and `--trace` arguments.
+3. Open [the workflow](../.github/workflows/deploy.yml) and find `strands_denial.py` in the audience case job. Show the same `--scenario` and `--trace` arguments you used in the IDE. Then point to the package qualification job that depends on this result.
 4. Open [Actions run #384](https://github.com/guilleojeda/evaluations-ref-arch/actions/runs/45943122055#summary-140321719185). An earlier push put the memory recommendation back. Show the denial row: expected **Restore inventory access**, actual **Increase memory, 512 MB**. The build passed, the action check failed, and GitHub skipped qualification and publication. The version shown in this historical row is optional in the current check.
 
 If GitHub is unavailable, use the [screenshot of that same historical run](recovery/index.html). For a missing live result, mark that cue pending and continue with material independent of it. Finish with [cleanup](cleanup.md).

@@ -114,7 +114,7 @@ test('agent import approval requires exact retained resources in the checked tem
 
 test('manual deployment routing selects exactly the requested independent component', (t) => {
   const workflow = readFileSync(new URL('../.github/workflows/deploy.yml', import.meta.url), 'utf8');
-  const block = workflow.match(/      - name: Select changed components[\s\S]*?\n        run: \|\n([\s\S]*?)(?=^      - name:)/m)[1]
+  const block = workflow.match(/      - name: Select changed components[\s\S]*?\n        run: \|\n(          node talk\/scripts\/affected-stacks\.mjs --route >> "\$GITHUB_OUTPUT"\n)/m)[1]
     .replace(/^ {10}/gm, '');
   const directory = mkdtempSync(join(tmpdir(), 'phase4-manual-route-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -137,7 +137,8 @@ test('manual deployment routing selects exactly the requested independent compon
     const output = join(directory, String(index));
     const result = spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
       env: { ...process.env, GITHUB_OUTPUT: output, DISPATCH_COMPONENT: component,
-        DISPATCH_ROTATION_FROM: from, DISPATCH_ROTATION_TO: to },
+        DISPATCH_ROTATION_FROM: from, DISPATCH_ROTATION_TO: to,
+        ROUTE_EVENT_NAME: 'workflow_dispatch', ROUTE_REF: 'refs/heads/demo-deploy' },
       encoding: 'utf8',
     });
     assert.equal(result.status, reject ? 1 : 0, result.stderr);
@@ -148,9 +149,7 @@ test('manual deployment routing selects exactly the requested independent compon
         return [line.slice(0, split), line.slice(split + 1)];
       }));
       const expected = {
-        components: `["${component}"]`,
         operation: 'normal',
-        reference_setup: 'false',
       };
       if (from) {
         expected.rotation_from_generation = from;
@@ -164,13 +163,11 @@ test('manual deployment routing selects exactly the requested independent compon
         assert.equal(values.check_components, '[]');
         assert.equal(values.agent_components, '["agent"]');
         assert.equal(values.qualification_required, 'true');
-        assert.equal(values.reconcile_after_gate, 'true');
       } else {
         assert.equal(values.deploy_components, `["${component}"]`);
         assert.equal(values.check_components, `["${component}"]`);
         assert.equal(values.agent_components, '[]');
         assert.equal(values.qualification_required, 'false');
-        assert.equal(values.reconcile_after_gate, 'false');
       }
       assert.equal(values.agent_infrastructure_only, 'false');
     }
