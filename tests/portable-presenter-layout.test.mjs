@@ -218,7 +218,7 @@ test('talk/scripts/affected-stacks.mjs routes the moved components and reference
     ['ref-arch/examples/inventory-denial/run.py', ['agent']],
     ['ref-arch/examples/live-denial/score_denial.py', ['agent']],
     ['talk/scripts/verify-review-roster.jq', ['agent']],
-    ['talk/scripts/faulty-reference.json', ['agent']],
+    ['talk/scripts/faulty-reference.json', ['controller', 'agent']],
     ['.github/workflows/public-example.yml', []],
     ['.github/workflows/deploy.yml', ['agent', 'app', 'controller']],
     ...['package.json', 'talk/package.json']
