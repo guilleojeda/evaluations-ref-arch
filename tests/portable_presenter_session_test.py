@@ -312,6 +312,168 @@ class PreparationWitnessTest(unittest.TestCase):
             preparation_witness(reset, ready, {**observation, "state": {**state, "runId": "previous-run"}}, native)
 
 
+class PresenterPromptBindingTest(unittest.TestCase):
+    def _checkout(self, directory: str) -> tuple[Path, Path]:
+        root = Path(directory) / "checkout"
+        prompt = root / "ref-arch" / "prompt.py"
+        prompt.parent.mkdir(parents=True)
+        prompt.write_bytes((ROOT / "ref-arch" / "prompt.py").read_bytes())
+        return root.resolve(), prompt.resolve()
+
+    @staticmethod
+    def _publication(candidate: str, prompt_sha: str, *, model: str | None = None) -> dict[str, str]:
+        import presenter
+
+        return {
+            "candidateId": candidate,
+            "endpointName": candidate,
+            "status": "reference" if candidate == "faulty" else "published",
+            "runtimeVersion": "1",
+            "endpointArn": f"arn:example:{candidate}",
+            "promptSha256": prompt_sha,
+            "modelId": presenter.MODEL_ID if model is None else model,
+        }
+
+    def _inputs(self, publications: Mapping[str, Any]) -> dict[str, Any]:
+        import presenter
+
+        return {
+            "account": presenter.EXPECTED_ACCOUNT,
+            "region": presenter.EXPECTED_REGION,
+            "controllerOrigin": "https://controller.invalid",
+            "appOrigin": "https://app.invalid",
+            "publications": publications,
+            "native": {"account": presenter.EXPECTED_ACCOUNT, "region": presenter.EXPECTED_REGION},
+            "nativeReader": lambda **_kwargs: {},
+            "alarmReader": lambda _timeout: {},
+            "prepareRecovery": lambda _destination: {},
+        }
+
+    def test_new_preflight_accepts_both_prompt_bindings_before_setup(self) -> None:
+        import presenter
+
+        with tempfile.TemporaryDirectory() as directory:
+            root, prompt = self._checkout(directory)
+            identities = presenter.prompt_publication_identities(prompt)
+            publications = {
+                candidate: self._publication(candidate, identities[candidate]["promptSha256"])
+                for candidate in ("faulty", "repaired")
+            }
+            args = presenter.parser().parse_args(["prepare", "--new", "--session", str(Path(directory) / "session")])
+            with patch.object(presenter, "_tracked_prompt_is_clean", return_value=True), \
+                 patch.object(presenter, "checkout_revision", return_value="a" * 40), \
+                 patch.object(presenter, "resolve_hosted_inputs", return_value=self._inputs(publications)):
+                metadata, _inputs, _native = presenter._preflight(args, root, Path(args.session))
+            self.assertEqual(metadata["prompt"], identities["repaired"])
+            self.assertFalse(Path(args.session).exists())
+            self.assertEqual(prompt.read_bytes(), (ROOT / "ref-arch" / "prompt.py").read_bytes())
+
+    def test_faulty_archive_is_derived_from_the_checked_repaired_source(self) -> None:
+        import presenter
+
+        with tempfile.TemporaryDirectory() as directory:
+            root, prompt = self._checkout(directory)
+            session = (Path(directory) / "session").resolve()
+            session.mkdir(mode=0o700)
+            repaired = prompt.read_bytes()
+            arm = presenter.arm_faulty_prompt(prompt, session)
+            faulty = prompt.read_bytes()
+            self.assertEqual((session / "prompt-repaired.py").read_bytes(), repaired)
+            archived_identity = presenter.prompt_identity(session / "prompt-repaired.py")
+            self.assertEqual(arm["before"]["sourceSha256"], archived_identity["sourceSha256"])
+            self.assertEqual(arm["before"]["promptSha256"], archived_identity["promptSha256"])
+            self.assertEqual(arm["after"]["promptSha256"], presenter.prompt_identity(prompt)["promptSha256"])
+            cleanup = presenter._restore_session_prompt({"promptArm": arm}, root, session)
+            self.assertEqual(cleanup["status"], "restored")
+            self.assertEqual((session / "prompt-faulty.py").read_bytes(), faulty)
+            self.assertEqual(prompt.read_bytes(), repaired)
+
+    def test_new_preflight_rejects_wrong_prompt_for_either_endpoint_before_any_write(self) -> None:
+        import presenter
+
+        for wrong_candidate in ("faulty", "repaired"):
+            with self.subTest(candidate=wrong_candidate), tempfile.TemporaryDirectory() as directory:
+                root, prompt = self._checkout(directory)
+                original = prompt.read_bytes()
+                identities = presenter.prompt_publication_identities(prompt)
+                publications = {
+                    candidate: self._publication(
+                        candidate,
+                        "0" * 64 if candidate == wrong_candidate else identities[candidate]["promptSha256"],
+                    )
+                    for candidate in ("faulty", "repaired")
+                }
+                session = Path(directory) / "session"
+                args = presenter.parser().parse_args(["prepare", "--new", "--session", str(session)])
+                with patch.object(presenter, "_tracked_prompt_is_clean", return_value=True), \
+                     patch.object(presenter, "checkout_revision", return_value="a" * 40), \
+                     patch.object(presenter, "resolve_hosted_inputs", return_value=self._inputs(publications)):
+                    with self.assertRaisesRegex(presenter.PresenterError, rf"{wrong_candidate} publication prompt"):
+                        presenter._execute_prepare(args, root, session)
+                self.assertFalse(session.exists())
+                self.assertEqual(prompt.read_bytes(), original)
+
+    def test_new_preflight_rejects_an_unpinned_publication_model_before_any_write(self) -> None:
+        import presenter
+
+        with tempfile.TemporaryDirectory() as directory:
+            root, prompt = self._checkout(directory)
+            original = prompt.read_bytes()
+            identities = presenter.prompt_publication_identities(prompt)
+            publications = {
+                candidate: self._publication(
+                    candidate,
+                    identities[candidate]["promptSha256"],
+                    model="us.anthropic.claude-sonnet-4-6" if candidate == "faulty" else None,
+                )
+                for candidate in ("faulty", "repaired")
+            }
+            session = Path(directory) / "session"
+            args = presenter.parser().parse_args(["prepare", "--new", "--session", str(session)])
+            with patch.object(presenter, "_tracked_prompt_is_clean", return_value=True), \
+                 patch.object(presenter, "checkout_revision", return_value="a" * 40), \
+                 patch.object(presenter, "resolve_hosted_inputs", return_value=self._inputs(publications)):
+                with self.assertRaisesRegex(presenter.PresenterError, "faulty publication model"):
+                    presenter._execute_prepare(args, root, session)
+            self.assertFalse(session.exists())
+            self.assertEqual(prompt.read_bytes(), original)
+
+    def test_resume_preserves_an_edited_working_prompt(self) -> None:
+        import presenter
+
+        with tempfile.TemporaryDirectory() as directory:
+            root, prompt = self._checkout(directory)
+            identities = presenter.prompt_publication_identities(prompt)
+            publications = {
+                candidate: self._publication(candidate, identities[candidate]["promptSha256"])
+                for candidate in ("faulty", "repaired")
+            }
+            session = (Path(directory) / "session").resolve()
+            session.mkdir(mode=0o700)
+            metadata = {
+                "schema": presenter.SESSION_SCHEMA,
+                "sessionPath": str(session.resolve()),
+                "checkoutPath": str(root.resolve()),
+                "checkoutRevision": "a" * 40,
+                "account": presenter.EXPECTED_ACCOUNT,
+                "region": presenter.EXPECTED_REGION,
+                "status": "planning",
+                "promptArm": {"status": "armed", "after": identities["faulty"]},
+                "publications": publications,
+            }
+            presenter._write_json(session / presenter.SESSION_FILE, metadata)
+            edited = prompt.read_text(encoding="utf-8") + "\n# intentional working edit\n"
+            prompt.write_text(edited, encoding="utf-8")
+            before = prompt.read_bytes()
+            args = presenter.parser().parse_args(["prepare", "--session", str(session)])
+            with patch.object(presenter, "checkout_revision", return_value="a" * 40), \
+                 patch.object(presenter, "resolve_hosted_inputs", return_value=self._inputs(publications)), \
+                 patch.object(presenter, "build_transports", return_value=(None, None)), \
+                 patch.object(presenter.hosted, "execute_prepare", return_value={"status": "prepared"}):
+                presenter._execute_prepare(args, root, session)
+            self.assertEqual(prompt.read_bytes(), before)
+
+
 class PresenterCommandTest(unittest.TestCase):
     def test_cleanup_closes_the_session_for_future_preparation(self) -> None:
         import presenter

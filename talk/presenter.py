@@ -20,7 +20,6 @@ import shutil
 import subprocess
 import sys
 from typing import Any, Mapping
-import runpy
 
 try:
     from . import hosted_prepare as hosted
@@ -89,17 +88,16 @@ def prompt_path(root: Path | None = None) -> Path:
     return path
 
 
-def prompt_identity(path: Path) -> dict[str, str]:
-    """Return source and effective prompt identities used by the real factory."""
-    source = path.read_bytes()
-    source_hash = _sha256_bytes(source)
+def _prompt_identity_from_source(source: bytes, path: Path) -> dict[str, str]:
+    """Return the same effective prompt identity used by the runtime factory."""
     try:
-        values = runpy.run_path(str(path))
+        values: dict[str, Any] = {"__file__": str(path), "__name__": "<presenter-prompt>"}
+        exec(compile(source, str(path), "exec"), values, values)
         effective = values["SYSTEM_PROMPT"]
         declared = values["PROMPT_SHA256"]
         if not isinstance(effective, str) or not isinstance(declared, str):
             raise ValueError
-    except (SyntaxError, KeyError, ValueError, TypeError, OSError) as error:
+    except (SyntaxError, KeyError, ValueError, TypeError, OSError, UnicodeError) as error:
         raise PresenterError(
             "reference prompt does not expose a literal SYSTEM_PROMPT/PROMPT_SHA256"
         ) from error
@@ -110,9 +108,14 @@ def prompt_identity(path: Path) -> dict[str, str]:
         )
     return {
         "path": str(path.resolve()),
-        "sourceSha256": source_hash,
+        "sourceSha256": _sha256_bytes(source),
         "promptSha256": calculated,
     }
+
+
+def prompt_identity(path: Path) -> dict[str, str]:
+    """Return source and effective prompt identities used by the real factory."""
+    return _prompt_identity_from_source(path.read_bytes(), path)
 
 
 def _assignment_span(source: str, name: str) -> tuple[int, int]:
@@ -131,10 +134,38 @@ def _assignment_span(source: str, name: str) -> tuple[int, int]:
     raise PresenterError(f"reference prompt has no {name} assignment")
 
 
+def _faulty_prompt_source(source: str, path: Path) -> str:
+    """Build the faulty source without writing or copying the repaired source."""
+    start, end = _assignment_span(source, "RECOMMENDATION_RULE")
+    replacement = f"RECOMMENDATION_RULE = {FAULTY_RULE!r}\n"
+    edited = source[:start] + replacement + source[end:]
+    if edited == source:
+        return edited
+    try:
+        ast.parse(edited, filename=str(path))
+    except SyntaxError as error:
+        raise PresenterError("arming the faulty rule produced invalid prompt source") from error
+    if source[:start] + source[end:] != edited[:start] + edited[start + len(replacement):]:
+        raise PresenterError("arming the faulty rule would change text outside the intended assignment")
+    return edited
+
+
+def prompt_publication_identities(path: Path) -> dict[str, dict[str, str]]:
+    """Return repaired and in-memory faulty identities for one local source."""
+    source = path.read_bytes()
+    repaired = _prompt_identity_from_source(source, path)
+    faulty_source = _faulty_prompt_source(source.decode("utf-8"), path)
+    faulty = _prompt_identity_from_source(faulty_source.encode("utf-8"), path)
+    return {"repaired": repaired, "faulty": faulty}
+
+
 def arm_faulty_prompt(path: Path, session_dir: Path, *, force: bool = False) -> dict[str, Any]:
     """Replace only RECOMMENDATION_RULE and preserve an in-progress edit."""
-    original = path.read_text(encoding="utf-8")
-    before = prompt_identity(path)
+    original_bytes = path.read_bytes()
+    original = original_bytes.decode("utf-8")
+    before = _prompt_identity_from_source(original_bytes, path)
+    edited = _faulty_prompt_source(original, path)
+    after = _prompt_identity_from_source(edited.encode("utf-8"), path)
     baseline_path = session_dir / "prompt-repaired.py"
     if not baseline_path.exists():
         baseline_path.write_bytes(original.encode("utf-8"))
@@ -142,18 +173,11 @@ def arm_faulty_prompt(path: Path, session_dir: Path, *, force: bool = False) -> 
         hosted.write_private(session_dir / "prompt-repaired.identity.json", before)
     elif _sha256_bytes(baseline_path.read_bytes()) != before["sourceSha256"] and not force:
         before = {**before, "baselineMismatch": True}
-    start, end = _assignment_span(original, "RECOMMENDATION_RULE")
-    replacement = f"RECOMMENDATION_RULE = {FAULTY_RULE!r}\n"
-    edited = original[:start] + replacement + original[end:]
     if edited == original:
         return {"status": "already-armed", "before": before, "after": before, "path": str(path)}
-    ast.parse(edited, filename=str(path))
-    if original[:start] + original[end:] != edited[:start] + edited[start + len(replacement):]:
-        raise PresenterError("arming the faulty rule would change text outside the intended assignment")
     temporary = path.with_name(f".{path.name}.presenter.tmp")
     temporary.write_text(edited, encoding="utf-8")
     os.replace(temporary, path)
-    after = prompt_identity(path)
     return {"status": "armed", "before": before, "after": after, "path": str(path)}
 
 
@@ -194,6 +218,22 @@ def validate_publications(
     if set(by_id) != {"faulty", "repaired"}:
         _fail("fresh Faulty and Repaired publication identities are required")
     return by_id
+
+
+def validate_prompt_publications(
+    publications: Mapping[str, Any], path: Path
+) -> dict[str, dict[str, str]]:
+    """Bind local repaired/faulty effective prompts to both hosted publications."""
+    identities = prompt_publication_identities(path)
+    for candidate in ("repaired", "faulty"):
+        publication = hosted.mapping(publications.get(candidate), f"{candidate} publication")
+        if publication.get("modelId") != MODEL_ID:
+            _fail(f"{candidate} publication model is not pinned to {MODEL_ID}")
+        if publication.get("promptSha256") != identities[candidate]["promptSha256"]:
+            _fail(
+                f"{candidate} publication prompt differs from the local {candidate} prompt"
+            )
+    return identities
 
 
 def require_same_publications(saved: Any, current: Mapping[str, Any]) -> None:
@@ -456,9 +496,11 @@ def _preflight(
     )
     account = str(inputs["account"])
     revision = checkout_revision(root)
-    identity = prompt_identity(prompt_path(root))
     publications = validate_publications(
         inputs["publications"], account=account, region=region
+    )
+    prompt_identities = validate_prompt_publications(
+        publications, prompt_path(root)
     )
     native = validate_native_readback(
         inputs["native"], account=account, region=region
@@ -476,7 +518,7 @@ def _preflight(
             "controller": inputs["controllerOrigin"],
             "app": inputs["appOrigin"],
         },
-        "prompt": identity,
+        "prompt": prompt_identities["repaired"],
         "files": {
             "prompt": str(prompt_path(root)),
             "investigation": str(root / "ref-arch" / "investigation.py"),
@@ -533,6 +575,11 @@ def _execute_prepare(args: argparse.Namespace, root: Path, session: Path) -> dic
         }
     metadata["assets"] = inputs["prepareRecovery"](session / "recovery")
     metadata.setdefault("files", {})["recovery"] = str(session / "recovery" / "index.html")
+    if args.new and not metadata.get("promptArm"):
+        # Re-read the local source after private asset preparation so the
+        # archived baseline and the hosted Reset use the identity that was
+        # actually checked, even if setup took time to install assets.
+        validate_prompt_publications(metadata["publications"], prompt_path(root))
     current_prompt = prompt_identity(prompt_path(root))
     if metadata.get("promptArm"):
         # A resumed session may contain the presenter's deliberate edit.  The
