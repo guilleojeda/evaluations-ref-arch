@@ -11,9 +11,10 @@ Use the pinned Node/npm versions from `.nvmrc` and `package.json`:
 
 ```sh
 npm ci
-npm run check -- app
-npm run check -- controller
-npm run check -- agent
+npm run verify:app
+npm run verify:controller
+npm run verify:agent
+npm run verify:presenter
 npm run build
 uv sync --project ref-arch --locked
 uv run --offline --project ref-arch --locked python \
@@ -23,6 +24,10 @@ uv run --offline --project ref-arch --locked python \
 The public reference check is credential-free. A live build or deployment
 requires the approved AWS account, profile, region, and protected workflow;
 those values belong in the private release record, not in this file.
+
+The verification commands own their component build prerequisites and
+acceptance suites. The ARM64-only native smoke check remains an Actions step
+because it needs the supported runner architecture.
 
 ## Release boundaries
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -11,6 +11,12 @@ function workflowJob(name) {
   const match = workflow.match(new RegExp(`^  ${name}:\\n([\\s\\S]*?)(?=^  [\\w-]+: *$|(?![\\s\\S]))`, 'm'));
   assert.ok(match, `workflow is missing the ${name} job`);
   return match[1];
+}
+
+function verificationScript(name) {
+  const path = new URL(`../talk/scripts/${name}`, import.meta.url);
+  assert.ok(existsSync(path), `${name} must be a maintained verification entry point`);
+  return readFileSync(path, 'utf8');
 }
 
 function makeRoutingFixture(t, prefix = 'agent-selection-route-') {
@@ -89,7 +95,10 @@ test('presenter-only changes select the portable presenter check without compone
   const presenterCheck = workflowJob('presenter-check');
   assert.match(presenterCheck, /needs\.route\.outputs\.presenter_changed == 'true'/,
     'presenter_changed must run the portable presenter check job');
-  assert.match(presenterCheck, /portable-presenter/, 'presenter check must execute the portable presenter tests');
+  assert.match(presenterCheck, /npm run verify:presenter/,
+    'presenter check must invoke its maintained verification command');
+  assert.match(verificationScript('verify-presenter.sh'), /portable-presenter-layout\.test\.mjs/,
+    'presenter verification must execute the portable presenter tests');
   assert.deepEqual(JSON.parse(route.check_components), [],
     'presenter-only changes must not build unrelated app/controller components');
   assert.deepEqual(JSON.parse(route.agent_components), [],
@@ -105,8 +114,10 @@ test('agent validation-only changes select their owning check without a release 
 
   assert.equal(route.presenter_changed, 'false', 'agent validation must not select the presenter check');
   const agentCheck = workflowJob('check-agent');
-  assert.match(agentCheck, /phase4_\*_test\.py/,
-    'the selected agent check must execute the phase 4 runtime validation');
+  assert.match(agentCheck, /npm run verify:agent/,
+    'the selected agent check must invoke its maintained verification command');
+  assert.match(verificationScript('verify-agent.sh'), /phase4_\*_test\.py/,
+    'agent verification must execute the phase 4 runtime validation');
   assert.deepEqual(JSON.parse(route.check_components), [],
     'agent-owned validation must not build unrelated app/controller components');
   assert.deepEqual(JSON.parse(route.agent_components), ['agent'],

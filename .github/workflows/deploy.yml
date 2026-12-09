@@ -130,33 +130,12 @@ jobs:
       - name: Install locked dependencies
         run: |
           npm ci
-      - name: Run the selected check
-        run: npm run check -- ${{ matrix.component }}
+      - name: Run the selected component verification
+        run: npm run verify:${{ matrix.component }}
       - name: Verify component routing
         run: node --test tests/phase0-routing.test.mjs tests/phase12-demo-deploy-routing.test.mjs
       - name: Check presenter interface copy
         run: node --test tests/presenter-ui-copy.test.mjs
-      - name: Run app release acceptance checks
-        if: matrix.component == 'app'
-        run: |
-          node --test tests/phase1-deploy.test.mjs tests/phase1-checkout-handler.test.mjs tests/checkout-throttle.test.mjs tests/phase3-inventory-version-preparation.test.mjs tests/phase5-inventory-memory-preparation.test.mjs
-          node --test --test-name-pattern="^app " tests/phase3-inventory-denial-infrastructure.test.mjs
-          python -m unittest discover -s tests -p 'phase4_release_bindings_test.py' -k app
-      - name: Run controller release acceptance checks
-        if: matrix.component == 'controller'
-        run: |
-          # The infrastructure suites validate table and SKU bindings from the synthesized app outputs.
-          npm run check -- app
-          node --test tests/phase2-controller-deploy.test.mjs tests/phase2-controller-handler.test.mjs tests/phase3-inventory-denial-controller.test.mjs tests/phase5-inventory-memory-controller.test.mjs
-          # The Phase 6 infrastructure suite checks recovery and IAM grants.
-          node --test tests/phase6-controller-recovery.test.mjs tests/phase6-controller-recovery-display.test.mjs tests/phase6-controller-recovery-infrastructure.test.mjs tests/phase7-controller-request-limits.test.mjs tests/phase8-controller-reset.test.mjs tests/phase8-controller-reset-infrastructure.test.mjs
-          node --test tests/phase-riv2026-domains-bootstrap-policy.test.mjs
-          node --test tests/phase11-controller-credential-rotation.test.mjs
-          node --test --test-name-pattern="^controller evidence" tests/phase3-inventory-denial-infrastructure.test.mjs
-          node --test tests/phase4-agent-controller.test.mjs
-          node --test --test-name-pattern="^controller can read" tests/phase4-agent-infrastructure.test.mjs
-          node --test tests/portable-presenter-denial.test.mjs
-          python -m unittest discover -s tests -p 'phase4_release_bindings_test.py' -k controller
       - name: Save the checked assembly for the serialized preflight
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/demo-deploy'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -201,43 +180,8 @@ jobs:
         run: |
           npm ci
           uv sync --project ref-arch --locked
-      - name: Run the selected check
-        run: npm run check -- agent
-      - name: Verify component routing
-        run: node --test tests/phase0-routing.test.mjs tests/phase12-demo-deploy-routing.test.mjs
-      - name: Run Phase 19 reference routing checks
-        run: |
-          npm run check -- app
-          node --test tests/phase19-reference-routing.test.mjs
-      - name: Run agent runtime and release acceptance checks
-        run: |
-          PYTHONPATH=ref-arch uv run --project ref-arch --locked python -m unittest discover -s tests -p 'phase4_*_test.py'
-          PYTHONPATH=ref-arch uv run --project ref-arch --locked python -m unittest discover -s tests -p 'phase13_*_test.py'
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase14_*_test.py'
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase15_deterministic_checks_test.py'
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase16_*_test.py'
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'native_case_bridge_test.py'
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase17_comparison_test.py'
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'captured_execution_edit_test.py'
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase18_*_test.py'
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase19_*_test.py'
-          node --test --test-name-pattern="^(agent stack|adapter only)" tests/phase4-agent-infrastructure.test.mjs
-          node --test tests/phase4-agent-release.test.mjs tests/phase4-agent-model-seed.test.mjs
-          node --test tests/phase19-agent-migration.test.mjs
-          node --test tests/phase20-gate-routing.test.mjs tests/phase20-qualification-scope.test.mjs
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase20_*_test.py'
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'reference_denial_scope_test.py'
-      - name: Verify controller selection through the alarm adapter
-        run: |
-          npm run check -- controller
-          node --test tests/phase21-*.test.mjs
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase21_*_test.py'
-      - name: Run package and roster acceptance checks
-        run: |
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase22_package_execution_test.py'
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase22_review_roster_test.py'
-      - name: Run publication binding checks
-        run: npx --no-install tsx --test tests/verify-talk-publication.test.mjs
+      - name: Run the agent component verification
+        run: npm run verify:agent
       - name: Run the locked native ARM64 smoke command
         run: uv run --project ref-arch --locked python ref-arch/native_smoke.py .artifacts/agent/runtime.zip .artifacts/agent/alarm-adapter.zip
       - name: Save the checked agent assembly for the serialized preflight
@@ -292,13 +236,8 @@ jobs:
         run: |
           npm ci
           uv sync --project ref-arch --locked
-      - name: Build the moved controller boundary
-        run: npm run check -- controller
-      - name: Run portable presenter checks without cloud credentials
-        run: |
-          node --test tests/portable-presenter-layout.test.mjs tests/portable-presenter-denial.test.mjs
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'portable_presenter_*test.py'
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python tests/talk_recovery_assets_test.py
+      - name: Run the presenter verification
+        run: npm run verify:presenter
 
   deploy:
     name: Deploy ${{ matrix.component }}
