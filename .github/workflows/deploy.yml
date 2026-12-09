@@ -192,7 +192,7 @@ jobs:
           presenter_changed=false
           while IFS= read -r changed_path; do
             case "$changed_path" in
-              talk/presenter.py|talk/hosted_aws.py|talk/hosted_prepare.py|talk/scripts/checkout-evidence.py|talk/recovery/*)
+              talk/presenter.py|talk/hosted_aws.py|talk/hosted_prepare.py|talk/scripts/checkout-evidence.py|talk/scripts/download-case.py|talk/recovery/*|tests/portable_presenter_*test.py)
                 presenter_changed=true ;;
             esac
           done < <(git diff --name-only "$base" "$candidate")

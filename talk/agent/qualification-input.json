@@ -1,0 +1,14 @@
+{
+  "bucket": "incident-triage-demo-evidence-027224425948-us-east-1",
+  "caseIds": [
+    "phase14.denied-inventory-read.prepared",
+    "phase14.denied-inventory-read.session-draft",
+    "inventory-denial-recovered-2026-11-16"
+  ],
+  "evaluatorSha256": "de0be6c2d9a9a5ccca438f4f2a576919f4abe08dc4ef55d46785e855eeabd1e1",
+  "purpose": "Reviewed Inventory denials and recovery for the talk agent",
+  "s3Key": "agent-evaluation/phase18/inputs/8c1f0462ba2dd8881e206a49fa61eb4c39726619722b33122e71e2a59c0890e4/staging.tar.gz",
+  "schemaVersion": 1,
+  "sha256": "8c1f0462ba2dd8881e206a49fa61eb4c39726619722b33122e71e2a59c0890e4",
+  "suiteSha256": "4995d3e614be309ddcff90f0d0cf06f44d99253a9bba9e5704b9a48cef14d40a"
+}
