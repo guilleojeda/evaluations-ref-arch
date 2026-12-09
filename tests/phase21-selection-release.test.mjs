@@ -116,7 +116,7 @@ test('agent validation-only changes select their owning check without a release 
   const agentCheck = workflowJob('check-agent');
   assert.match(agentCheck, /npm run verify:agent/,
     'the selected agent check must invoke its maintained verification command');
-  assert.match(verificationScript('verify-agent.sh'), /phase4_\*_test\.py/,
+  assert.match(verificationScript('verify-agent.sh'), /discover -s tests -p '\*_test\.py'/,
     'agent verification must execute the phase 4 runtime validation');
   assert.deepEqual(JSON.parse(route.check_components), [],
     'agent-owned validation must not build unrelated app/controller components');
