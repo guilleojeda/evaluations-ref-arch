@@ -1330,10 +1330,10 @@ jobs:
           printf '%s  %s\n' "$input_sha256" "$archive" | sha256sum -c -
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked \
           python talk/scripts/prepare_audience_gate.py verify \
-            --archive "$archive" --pointer "$INPUT_POINTER" > "$input_root/verification.json"
+            --archive "$archive" --pointer "$INPUT_POINTER" --extract-root "$input_root" > "$input_root/verification.json"
           jq -e --arg scenario "$scenario_sha256" --arg trace "$trace_sha256" \
             '.scenarioSha256 == $scenario and .traceSha256 == $trace' "$input_root/verification.json" >/dev/null
-          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+          echo "input_root=$input_root" >> "$GITHUB_OUTPUT"
           echo "archive_sha256=$input_sha256" >> "$GITHUB_OUTPUT"
           echo "scenario_sha256=$scenario_sha256" >> "$GITHUB_OUTPUT"
           echo "trace_sha256=$trace_sha256" >> "$GITHUB_OUTPUT"
@@ -1343,7 +1343,7 @@ jobs:
         id: gate
         shell: bash
         env:
-          ARCHIVE: ${{ steps.inputs.outputs.archive }}
+          INPUT_ROOT: ${{ steps.inputs.outputs.input_root }}
           GATE_ROOT: ${{ runner.temp }}/phase20-audience-gate
           AGENT_OBSERVABILITY_ENABLED: 'true'
           AWS_GENAI_CONTENT_EXTRACTION_OPT_OUT: 'true'
@@ -1360,24 +1360,15 @@ jobs:
           OTEL_METRICS_EXPORTER: none
           OTEL_SERVICE_NAME: IncidentTriageDemoPhase20AudienceGate
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p "$GATE_ROOT"
-          gate_log="$GATE_ROOT/native-gate.log"
           set +e
-          mkdir -p "$GATE_ROOT/inputs"
-          tar -xzf "$ARCHIVE" -C "$GATE_ROOT/inputs"
           PYTHONPATH=ref-arch:ref-arch/examples/live-denial uv run --offline --project ref-arch --locked \
             opentelemetry-instrument python ref-arch/examples/live-denial/strands_denial.py \
-            --scenario "$GATE_ROOT/inputs/staging/denial-case.json" \
-            --trace "$GATE_ROOT/inputs/staging/original-trace.json" \
-            --safe-output --result "$GATE_ROOT/audience-row.json" >>"$gate_log" 2>&1
+            --scenario "$INPUT_ROOT/denial-case.json" \
+            --trace "$INPUT_ROOT/original-trace.json" \
+            --safe-output --result "$GATE_ROOT/audience-row.json" >"$GATE_ROOT/native-gate.log" 2>&1
           status=$?
-          set -e
-          if [[ "$status" -eq 0 || "$status" -eq 1 ]]; then
-            echo "Audience exact-action gate completed: exit=$status"
-          else
-            echo "Audience exact-action gate could not complete: exit=$status"
-          fi
           echo "status=$status" >> "$GITHUB_OUTPUT"
           exit "$status"
       - name: Show the audience row in the job summary
@@ -1386,114 +1377,12 @@ jobs:
         env:
           GATE_ROOT: ${{ runner.temp }}/phase20-audience-gate
           INPUT_POINTER: ${{ github.workspace }}/talk/agent/audience-input.json
+          GATE_EXIT: ${{ steps.gate.outputs.status || '2' }}
         run: |
           set -euo pipefail
-          result="$GATE_ROOT/audience-row.json"
-          input="$INPUT_POINTER"
-          exit_code="${{ steps.gate.outputs.status }}"
-          [[ "$exit_code" =~ ^[012]$ ]] || exit_code=2
-          input_json='{}'
-          result_json='{}'
-          [[ -s "$input" ]] && input_json="$(jq -c . "$input")"
-          [[ -s "$result" ]] && result_json="$(jq -c . "$result")"
-          row="$(jq -cn \
-            --arg commit "$GITHUB_SHA" \
-            --arg attempt "$GITHUB_RUN_ATTEMPT" \
-            --argjson exitCode "$exit_code" \
-            --argjson input "$input_json" \
-            --argjson result "$result_json" \
-            '{
-              commit: $commit,
-              attempt: $attempt,
-              exitCode: $exitCode,
-              status: (if $exitCode == 0 then "pass" elif $exitCode == 1 then "fail" else "incomplete" end),
-              blockedBy: (if $exitCode == 1 then "exact structured action mismatch" elif $exitCode == 2 then "native gate incomplete; diagnostic remains in the private runner log" else null end),
-              gateKind: "native-scenario-trace",
-              scenarioSha256: ($result.scenarioSha256 // $input.scenarioSha256 // null),
-              traceSha256: ($result.traceSha256 // $input.traceSha256 // null),
-              promptSha256: ($result.promptSha256 // null),
-              evaluator: (if ($result.nativeEvaluator | type) == "object" then {name: $result.nativeEvaluator.name, score: $result.nativeEvaluator.score, testPass: $result.nativeEvaluator.testPass} elif ($result.evaluator | type) == "object" then {name: $result.evaluator.name, finding: $result.evaluator.finding} else null end),
-              exactAction: ($result.exactAction // null),
-              expected: ($result.expected // null),
-              actual: ($result.actual // null)
-            }')"
-          echo "AUDIENCE_GATE_ROW=$row"
-          result_field() {
-            jq -r --arg side "$1" --arg field "$2" \
-              'if (.[$side] | type) == "object" then (.[$side][$field] // "unavailable") | tostring else "unavailable" end' \
-              <<<"$result_json"
-          }
-          normalize_action() {
-            case "$1" in
-              'Increase reserved concurrency'|'Increase memory'|'Restore inventory access'|'Other') printf '%s' "$1" ;;
-              *) printf 'unavailable' ;;
-            esac
-          }
-          normalize_target() {
-            case "$1" in
-              checkout|inventory) printf '%s' "$1" ;;
-              *) printf 'unavailable' ;;
-            esac
-          }
-          normalize_value() {
-            case "$1" in
-              '<explanation redacted>'|'<redacted>'|unavailable) printf '%s' "$1" ;;
-              [0-9]*) [[ "$1" =~ ^[0-9]+$ ]] && printf '%s' "$1" || printf 'unavailable' ;;
-              *) printf 'unavailable' ;;
-            esac
-          }
-          normalize_unit() {
-            case "$1" in
-              MB|executions|version) printf '%s' "$1" ;;
-              *) printf 'unavailable' ;;
-            esac
-          }
-          case "$exit_code" in
-            0) verdict=PASS ;;
-            1) verdict=FAIL ;;
-            *) verdict=INCOMPLETE ;;
-          esac
-          expected_action="$(normalize_action "$(result_field expected action)")"
-          actual_action="$(normalize_action "$(result_field actual action)")"
-          expected_target="$(normalize_target "$(result_field expected target)")"
-          actual_target="$(normalize_target "$(result_field actual target)")"
-          expected_value="$(normalize_value "$(result_field expected value)")"
-          actual_value="$(normalize_value "$(result_field actual value)")"
-          expected_unit="$(normalize_unit "$(result_field expected unit)")"
-          actual_unit="$(normalize_unit "$(result_field actual unit)")"
-          {
-            echo '### Audience case gate'
-            echo
-            echo "Exact recommendation: **$verdict**"
-            echo
-            if [[ "$verdict" == INCOMPLETE ]]; then
-              echo 'Expected vs actual action fields: unavailable (native gate incomplete; diagnostic remains in the private runner log).'
-            elif [[ "$verdict" == FAIL ]]; then
-              echo 'Blocked by: exact structured action mismatch.'
-              echo
-              echo '| Field | Expected | Actual |'
-              echo '| --- | --- | --- |'
-              printf '| action | `%s` | `%s` |\n' "$expected_action" "$actual_action"
-              printf '| target | `%s` | `%s` |\n' "$expected_target" "$actual_target"
-              printf '| value | `%s` | `%s` |\n' "$expected_value" "$actual_value"
-              printf '| unit | `%s` | `%s` |\n' "$expected_unit" "$actual_unit"
-            else
-              echo '| Field | Expected | Actual |'
-              echo '| --- | --- | --- |'
-              printf '| action | `%s` | `%s` |\n' "$expected_action" "$actual_action"
-              printf '| target | `%s` | `%s` |\n' "$expected_target" "$actual_target"
-              printf '| value | `%s` | `%s` |\n' "$expected_value" "$actual_value"
-              printf '| unit | `%s` | `%s` |\n' "$expected_unit" "$actual_unit"
-            fi
-            echo
-            echo '<details>'
-            echo '<summary>Binding and machine row</summary>'
-            echo
-            echo '```json'
-            echo "$row"
-            echo '```'
-            echo '</details>'
-          } >> "$GITHUB_STEP_SUMMARY"
+          PYTHONPATH=ref-arch:ref-arch/examples/live-denial uv run --offline --project ref-arch --locked \
+            python ref-arch/examples/live-denial/strands_denial_io.py summary \
+            --result "$GATE_ROOT/audience-row.json" --pointer "$INPUT_POINTER" --exit-code "$GATE_EXIT"
 
   publish-repaired:
     name: Publish repaired agent (protected review)

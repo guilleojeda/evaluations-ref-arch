@@ -236,7 +236,7 @@ def _pointer(pointer: Mapping[str, Any]) -> dict[str, Any]:
     return dict(pointer)
 
 
-def _validate_archive(pointer: Mapping[str, Any], archive_path: Path) -> dict[str, Any]:
+def _validated_archive(pointer: Mapping[str, Any], archive_path: Path) -> tuple[dict[str, Any], dict[str, bytes]]:
     pointer_value = _pointer(pointer)
     archive_raw = _read_bytes(archive_path, "audience archive")
     archive_sha = _sha(archive_raw)
@@ -268,11 +268,36 @@ def _validate_archive(pointer: Mapping[str, Any], archive_path: Path) -> dict[st
         raise AudiencePreparationError("audience archive checksums are not canonical")
     identity = _validate_scenario(members[SCENARIO_MEMBER])
     _validate_trace(members[TRACE_MEMBER], identity["traceId"])
-    return {
+    verification = {
         "archiveSha256": archive_sha,
         "scenarioSha256": scenario_sha,
         "traceSha256": trace_sha,
         "scenarioId": identity["scenarioId"],
+    }
+    return verification, members
+
+
+def _validate_archive(pointer: Mapping[str, Any], archive_path: Path) -> dict[str, Any]:
+    verification, _members = _validated_archive(pointer, archive_path)
+    return verification
+
+
+def _extract_inputs(
+    pointer: Mapping[str, Any], archive_path: Path, output_dir: Path,
+) -> dict[str, Any]:
+    """Verify one archive and safely extract its two native input files."""
+
+    verification, members = _validated_archive(pointer, archive_path)
+    output = output_dir.resolve()
+    output.mkdir(parents=True, exist_ok=True, mode=0o700)
+    scenario_path = output / "denial-case.json"
+    trace_path = output / "original-trace.json"
+    _write_exclusive(scenario_path, members[SCENARIO_MEMBER], "native scenario")
+    _write_exclusive(trace_path, members[TRACE_MEMBER], "original trace")
+    return {
+        **verification,
+        "scenario": str(scenario_path),
+        "trace": str(trace_path),
     }
 
 
@@ -389,6 +414,7 @@ def parser() -> argparse.ArgumentParser:
     ver = sub.add_parser("verify", help="verify a native input archive and pointer")
     ver.add_argument("--archive", required=True, type=Path)
     ver.add_argument("--pointer", required=True, type=Path)
+    ver.add_argument("--extract-root", type=Path, help="also safely extract the verified scenario and trace")
     pub = sub.add_parser("publish-command", help="print the bounded private S3 upload command")
     pub.add_argument("--archive", required=True, type=Path)
     pub.add_argument("--pointer", required=True, type=Path)
@@ -405,7 +431,10 @@ def main(argv: list[str] | None = None) -> int:
             result = prepare(args)
         elif args.command == "verify":
             pointer = _read_json(args.pointer, "audience pointer")[0]
-            result = {"status": "verified", **_validate_archive(pointer, args.archive)}
+            if args.extract_root is None:
+                result = {"status": "verified", **_validate_archive(pointer, args.archive)}
+            else:
+                result = {"status": "verified", **_extract_inputs(pointer, args.archive, args.extract_root)}
         else:
             pointer = _read_json(args.pointer, "audience pointer")[0]
             result = {

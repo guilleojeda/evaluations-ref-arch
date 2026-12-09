@@ -133,6 +133,26 @@ class PrepareAudienceGateTests(unittest.TestCase):
         with self.assertRaisesRegex(self.module.AudiencePreparationError, "sha256"):
             self.module._validate_archive(pointer, archive)
 
+    def test_verify_can_extract_only_the_verified_native_pair(self) -> None:
+        self.module.prepare(self._args())
+        extracted = self.root / "extracted"
+        self.assertEqual(
+            self.module.main([
+                "verify", "--archive", str(self.output / "staging.tar.gz"),
+                "--pointer", str(self.output / "audience-input.json"),
+                "--extract-root", str(extracted),
+            ]),
+            0,
+        )
+        self.assertEqual(
+            {path.name for path in extracted.iterdir()},
+            {"denial-case.json", "original-trace.json"},
+        )
+        self.assertEqual(
+            json.loads((extracted / "denial-case.json").read_text(encoding="utf-8"))["scenario_id"],
+            "scenario-opaque-1234",
+        )
+
     def test_publish_command_is_local_and_content_addressed(self) -> None:
         self.module.prepare(self._args())
         completed = self.module.main([
