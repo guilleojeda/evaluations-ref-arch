@@ -12,7 +12,6 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -22,6 +21,9 @@ from typing import Any, Callable, Mapping, Sequence
 REFERENCE_ROOT = Path(__file__).resolve().parents[2]
 if str(REFERENCE_ROOT) not in sys.path:
     sys.path.insert(0, str(REFERENCE_ROOT))
+
+
+from investigation import restore_action_projection
 
 
 class InputMismatch(ValueError):
@@ -57,7 +59,7 @@ def _expected_recommendation(value: Any) -> dict[str, Any]:
     """Validate the reviewed expectation before attaching it to ``Case``."""
 
     expected = _mapping(value, "metadata.expected_recommendation")
-    projected = _restore_action_projection(expected)
+    projected = restore_action_projection(expected)
     if projected is not None:
         return dict(expected)
     if expected.get("action") == "Other":
@@ -67,15 +69,6 @@ def _expected_recommendation(value: Any) -> dict[str, Any]:
             raise InputMismatch("Other expectation must have only null target and unit")
         return dict(expected)
     raise InputMismatch("expected_recommendation must identify a supported Inventory action")
-
-
-def _restore_action_projection(value: Any) -> dict[str, str] | None:
-    # Keep the safe summary command usable on a runner before the full native
-    # dependency set is imported; the native path still uses the canonical
-    # projection from investigation.py for its input and action checks.
-    from investigation import restore_action_projection
-
-    return restore_action_projection(value)
 
 
 def load_inputs(scenario_path: Path, trace_path: Path) -> dict[str, Any]:
@@ -161,7 +154,7 @@ def _safe_evaluator(value: Any, *, expected_pass: bool) -> dict[str, Any] | None
     score = value.get("score")
     if type(test_pass) is not bool or test_pass != expected_pass:
         return None
-    if not isinstance(score, (int, float)) or isinstance(score, bool) or not math.isfinite(score) or score != (1.0 if expected_pass else 0.0):
+    if not isinstance(score, (int, float)) or isinstance(score, bool) or score != (1.0 if expected_pass else 0.0):
         return None
     return {"name": "Equals", "score": score, "testPass": test_pass}
 
@@ -171,18 +164,10 @@ def _public_recommendation(value: Any, *, expected: bool = False) -> dict[str, A
 
     if not isinstance(value, Mapping):
         return None
-    if value.get("action") == "Restore inventory access" and value.get("target") == "inventory":
-        if set(value) == {"action", "target"}:
-            return {"action": "Restore inventory access", "target": "inventory"}
-        if set(value) == {"action", "target", "value", "unit"}:
-            version, unit = value.get("value"), value.get("unit")
-            if version is None and unit is None:
-                return {"action": "Restore inventory access", "target": "inventory", "value": None, "unit": None}
-            if isinstance(version, str) and re.fullmatch(r"[1-9][0-9]*", version) and unit == "version":
-                return {"action": "Restore inventory access", "target": "inventory", "value": version, "unit": "version"}
-        return None
+    if restore_action_projection(value) is not None:
+        return dict(value)
     if set(value) == {"action", "target", "value", "unit"} and value.get("action") == "Increase memory":
-        if value.get("target") in {"checkout", "inventory"} and type(value.get("value")) is int and 128 <= value["value"] <= 10240 and value.get("unit") == "MB":
+        if value.get("target") in ("checkout", "inventory") and type(value.get("value")) is int and 128 <= value["value"] <= 10240 and value.get("unit") == "MB":
             return {"action": "Increase memory", "target": value["target"], "value": value["value"], "unit": "MB"}
         return None
     if expected and value == {"action": "Other", "target": None, "unit": None}:
@@ -209,7 +194,7 @@ def _safe_row(
         "status": status,
         "blockedBy": (
             "exact structured action mismatch" if status == "fail"
-            else "native gate incomplete; diagnostic remains in the private runner log" if status == "incomplete"
+            else "native result incomplete" if status == "incomplete"
             else None
         ),
         "gateKind": "native-scenario-trace",
@@ -274,7 +259,7 @@ def summarize_audience_result(
     verdict = row["status"].upper()
     lines = ["### Audience case gate", "", f"Exact recommendation: **{verdict}**", ""]
     if verdict == "INCOMPLETE":
-        lines.append("Expected vs actual action fields: unavailable (native gate incomplete; diagnostic remains in the private runner log).")
+        lines.append("Expected vs actual action fields: unavailable (native result incomplete).")
     else:
         if verdict == "FAIL":
             lines.extend(["Blocked by: exact structured action mismatch.", ""])

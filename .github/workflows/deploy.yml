@@ -811,6 +811,16 @@ jobs:
           PYTHONPATH=ref-arch:ref-arch/examples/live-denial uv run --offline --project ref-arch --locked \
             python ref-arch/examples/live-denial/strands_denial_io.py summary \
             --result "$GATE_ROOT/audience-row.json" --pointer "$INPUT_POINTER" --exit-code "$GATE_EXIT"
+      - name: Save failed native results in the private evidence bucket
+        if: failure() && steps.gate.outcome != 'skipped'
+        env:
+          GATE_ROOT: ${{ runner.temp }}/phase20-audience-gate
+          EVIDENCE_BUCKET: ${{ env.PHASE20_EVIDENCE_BUCKET }}
+        run: |
+          tar -czf "$RUNNER_TEMP/audience-diagnostics.tar.gz" -C "$GATE_ROOT" .
+          aws s3api put-object --bucket "$EVIDENCE_BUCKET" \
+            --key "agent-evaluation/phase20/audience-diagnostics/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT.tar.gz" \
+            --body "$RUNNER_TEMP/audience-diagnostics.tar.gz" --if-none-match '*' >/dev/null
 
   publish-repaired:
     name: Publish repaired agent (protected review)

@@ -13,7 +13,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SUMMARY = ROOT / "ref-arch" / "examples" / "live-denial" / "strands_denial_io.py"
-PYTHON = ROOT.parent / "checkout" / "ref-arch" / ".venv" / "bin" / "python"
 
 
 def run_summary(root: Path, *, exit_code: int, result: dict[str, object] | None) -> tuple[subprocess.CompletedProcess[str], str, dict[str, object] | None]:
@@ -41,7 +40,7 @@ def run_summary(root: Path, *, exit_code: int, result: dict[str, object] | None)
         "GITHUB_STEP_SUMMARY": str(summary),
     })
     completed = subprocess.run(
-        [str(PYTHON if PYTHON.is_file() else Path(sys.executable)), str(SUMMARY), "summary", "--result", str(result_path),
+        [sys.executable, str(SUMMARY), "summary", "--result", str(result_path),
          "--pointer", str(pointer), "--exit-code", str(exit_code)],
         cwd=ROOT, env=environment, text=True, capture_output=True, check=False,
     )
