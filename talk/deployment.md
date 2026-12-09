@@ -11,14 +11,11 @@ Use the pinned Node/npm versions from `.nvmrc` and `package.json`:
 
 ```sh
 npm ci
+uv sync --project ref-arch --locked
 npm run verify:app
 npm run verify:controller
 npm run verify:agent
 npm run verify:presenter
-npm run build
-uv sync --project ref-arch --locked
-uv run --offline --project ref-arch --locked python \
-  ref-arch/examples/inventory-denial/test_public_example.py
 ```
 
 The public reference check is credential-free. A live build or deployment
