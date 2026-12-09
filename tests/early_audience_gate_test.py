@@ -36,6 +36,21 @@ def load_gate():
     return module
 
 
+def summary_script() -> str:
+    """Extract the workflow's current public summary step."""
+
+    extract = (
+        'require "yaml"; '
+        'workflow = YAML.load_file(".github/workflows/deploy.yml"); '
+        'step = workflow["jobs"]["audience-case-gate"]["steps"].find '
+        '{ |item| item["name"] == "Show the audience row in the job summary" }; '
+        'print step.fetch("run")'
+    )
+    return subprocess.run(
+        ["ruby", "-e", extract], cwd=ROOT, text=True, capture_output=True, check=True,
+    ).stdout
+
+
 class AudienceArchive:
     def __init__(self, root: Path, gate) -> None:
         self.root = root
@@ -241,72 +256,138 @@ class EarlyAudienceGateTests(unittest.TestCase):
         self.assertIn("needs.audience-case-gate.result == 'success'", workflow)
 
     def test_rendered_summary_teaches_failure_without_private_free_text(self) -> None:
-        extract = (
-            'require "yaml"; '
-            'workflow = YAML.load_file(".github/workflows/deploy.yml"); '
-            'step = workflow["jobs"]["audience-case-gate"]["steps"].find '
-            '{ |item| item["name"] == "Show the audience row in the job summary" }; '
-            'print step.fetch("run")'
-        )
-        extracted = subprocess.run(
-            ["ruby", "-e", extract], cwd=ROOT, text=True, capture_output=True, check=True,
-        ).stdout.replace("${{ steps.gate.outputs.status }}", "1")
+        extracted = summary_script()
+        scenario_sha, trace_sha, prompt_sha = "b" * 64, "c" * 64, "d" * 64
+        private_marker = "private evaluator diagnostic: source span details withheld"
+        expected = {"action": "Restore inventory access", "target": "inventory"}
+        base = {
+            "scenarioId": "scenario-private-id", "scenarioSha256": scenario_sha,
+            "traceSha256": trace_sha, "traceId": "trace-private-id",
+            "sourceSessionId": "source-session-private-id", "sessionId": "fresh-session-private-id",
+            "promptSha256": prompt_sha, "privateMarker": private_marker,
+        }
+        cases = {
+            "pass": {
+                "exit": 0, "receipt": {"status": "pass", "exactAction": "PASS", "expected": expected,
+                "actual": expected, "nativeEvaluator": {"name": "Equals", "score": 1.0, "testPass": True, "reason": private_marker}},
+                "action": "Restore inventory access", "actual": "Restore inventory access",
+            },
+            "memory-mismatch": {
+                "exit": 1, "receipt": {"status": "fail", "exactAction": "FAIL", "expected": expected,
+                "actual": {"action": "Increase memory", "target": "inventory", "value": 512, "unit": "MB"},
+                "nativeEvaluator": {"name": "Equals", "score": 0.0, "testPass": False, "reason": private_marker}},
+                "action": "Increase memory", "actual": "Increase memory",
+            },
+            "other-mismatch": {
+                "exit": 1, "receipt": {"status": "fail", "exactAction": "FAIL", "expected": expected,
+                "actual": {"action": "Other", "target": None, "value": "<explanation redacted>", "unit": None},
+                "nativeEvaluator": {"name": "Equals", "score": 0.0, "testPass": False, "reason": private_marker}},
+                "action": "Other", "actual": "Other",
+            },
+            "incomplete": {
+                "exit": 2, "receipt": {"status": "not-a-gate", "error": private_marker},
+                "action": None, "actual": None,
+            },
+        }
+        pointer_data = {
+            "schemaVersion": 1, "purpose": "Phase 20 native audience gate input handoff",
+            "bucket": "private", "s3Key": "agent-evaluation/phase20/audience-inputs/" + "a" * 64 + "/staging.tar.gz",
+            "sha256": "a" * 64, "scenarioSha256": scenario_sha, "traceSha256": trace_sha,
+        }
         with tempfile.TemporaryDirectory(prefix="audience-summary-") as directory:
             root = Path(directory)
             pointer = root / "audience-input.json"
-            pointer.write_text(json.dumps({
-                "schemaVersion": 1,
-                "purpose": "Phase 20 native audience gate input handoff",
-                "bucket": "private",
-                "s3Key": "agent-evaluation/phase20/audience-inputs/" + "a" * 64 + "/staging.tar.gz",
-                "sha256": "a" * 64,
-                "scenarioSha256": "b" * 64,
-                "traceSha256": "c" * 64,
-            }), encoding="utf-8")
-            (root / "audience-row.json").write_text(json.dumps({
-                "status": "fail",
-                "scenarioSha256": "b" * 64,
-                "traceSha256": "c" * 64,
-                "promptSha256": "d" * 64,
-                "exactAction": "FAIL",
-                "expected": {
-                    "action": "Restore inventory access", "target": "inventory",
-                    "value": "75", "unit": "version",
-                },
-                "actual": {
-                    "action": "Other", "target": None,
-                    "value": "<explanation redacted>", "unit": None,
-                },
-                "nativeEvaluator": {
-                    "name": "Equals", "score": 0.0, "testPass": False,
-                    "reason": "PRIVATE EVALUATOR PROSE MUST NOT RENDER",
-                },
-            }), encoding="utf-8")
-            summary = root / "summary.md"
-            environment = os.environ.copy()
-            environment.update({
-                "GATE_ROOT": str(root),
-                "INPUT_POINTER": str(pointer),
-                "GITHUB_SHA": "deadbeef",
-                "GITHUB_RUN_ATTEMPT": "7",
-                "GITHUB_STEP_SUMMARY": str(summary),
-            })
-            completed = subprocess.run(
-                ["bash"], input=extracted, cwd=ROOT, env=environment,
-                text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            rendered = summary.read_text(encoding="utf-8")
-            self.assertTrue(rendered.startswith("### Audience case gate\n\nExact recommendation: **FAIL**"))
-            self.assertIn("Blocked by: exact structured action mismatch.", rendered)
-            self.assertIn("| action | `Restore inventory access` | `Other` |", rendered)
-            self.assertIn("| target | `inventory` | `unavailable` |", rendered)
-            self.assertIn("| value | `75` | `<explanation redacted>` |", rendered)
-            self.assertIn("| unit | `version` | `unavailable` |", rendered)
-            self.assertIn("<details>", rendered)
-            self.assertNotIn("PRIVATE EVALUATOR PROSE MUST NOT RENDER", rendered)
-            self.assertNotIn("AUDIENCE_GATE_ROW=", rendered)
-            self.assertIn("AUDIENCE_GATE_ROW=", completed.stdout)
+            pointer.write_text(json.dumps(pointer_data), encoding="utf-8")
+
+            def run_summary(
+                name: str,
+                exit_code: int,
+                receipt: dict[str, object] | None,
+                *,
+                require_success: bool = True,
+            ):
+                result_path = root / "audience-row.json"
+                if receipt is None:
+                    result_path.unlink(missing_ok=True)
+                else:
+                    result_path.write_text(json.dumps({**base, **receipt}), encoding="utf-8")
+                summary = root / f"summary-{name}.md"
+                environment = os.environ.copy()
+                environment.update({
+                    "GATE_ROOT": str(root), "INPUT_POINTER": str(pointer),
+                    "GITHUB_SHA": "e" * 40, "GITHUB_RUN_ATTEMPT": "7",
+                    "GITHUB_STEP_SUMMARY": str(summary),
+                })
+                completed = subprocess.run(
+                    ["bash"], input=extracted.replace("${{ steps.gate.outputs.status }}", str(exit_code)),
+                    cwd=ROOT, env=environment, text=True, capture_output=True, check=False,
+                )
+                if require_success:
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                rendered = summary.read_text(encoding="utf-8") if summary.is_file() else ""
+                row_line = next((line for line in completed.stdout.splitlines() if line.startswith("AUDIENCE_GATE_ROW=")), None)
+                row = json.loads(row_line.removeprefix("AUDIENCE_GATE_ROW=")) if row_line else None
+                return completed, rendered, row
+
+            for name, case in cases.items():
+                with self.subTest(name=name):
+                    completed, rendered, row = run_summary(name, case["exit"], case["receipt"])
+                    self.assertEqual(row["exitCode"], case["exit"])
+                    self.assertEqual(row["status"], {0: "pass", 1: "fail", 2: "incomplete"}[case["exit"]])
+                    self.assertEqual(row["gateKind"], "native-scenario-trace")
+                    self.assertEqual(row["scenarioSha256"], scenario_sha)
+                    self.assertEqual(row["traceSha256"], trace_sha)
+                    self.assertEqual(row["promptSha256"], prompt_sha)
+                    self.assertEqual(row["commit"], "e" * 40)
+                    self.assertEqual(row["attempt"], "7")
+                    self.assertEqual(set(row), {
+                        "commit", "attempt", "exitCode", "status", "blockedBy", "gateKind",
+                        "scenarioSha256", "traceSha256", "promptSha256", "evaluator",
+                        "exactAction", "expected", "actual",
+                    })
+                    self.assertNotIn(private_marker, rendered)
+                    self.assertNotIn(private_marker, completed.stdout)
+                    self.assertNotIn("scenarioId", rendered)
+                    self.assertNotIn("traceId", rendered)
+                    self.assertNotIn("sourceSessionId", rendered)
+                    self.assertNotIn("sessionId", rendered)
+                    self.assertNotIn("AUDIENCE_GATE_ROW=", rendered)
+                    self.assertIn("AUDIENCE_GATE_ROW=", completed.stdout)
+                    if case["exit"] == 0:
+                        self.assertTrue(rendered.startswith("### Audience case gate\n\nExact recommendation: **PASS**"))
+                        self.assertEqual(row["evaluator"], {"name": "Equals", "score": 1.0, "testPass": True})
+                        self.assertEqual(row["expected"], expected)
+                        self.assertEqual(row["actual"], expected)
+                    elif case["exit"] == 1:
+                        self.assertTrue(rendered.startswith("### Audience case gate\n\nExact recommendation: **FAIL**"))
+                        self.assertIn("Blocked by: exact structured action mismatch.", rendered)
+                        self.assertIn(f"| action | `Restore inventory access` | `{case['actual']}` |", rendered)
+                        self.assertEqual(row["evaluator"], {"name": "Equals", "score": 0.0, "testPass": False})
+                        self.assertEqual(row["expected"], expected)
+                        self.assertEqual(row["actual"], case["receipt"]["actual"])
+                        if name == "memory-mismatch":
+                            self.assertIn("| target | `inventory` | `inventory` |", rendered)
+                            self.assertIn("| value | `unavailable` | `512` |", rendered)
+                            self.assertIn("| unit | `unavailable` | `MB` |", rendered)
+                        else:
+                            self.assertIn("| target | `inventory` | `unavailable` |", rendered)
+                            self.assertIn("| value | `unavailable` | `<explanation redacted>` |", rendered)
+                            self.assertIn("| unit | `unavailable` | `unavailable` |", rendered)
+                    else:
+                        self.assertTrue(rendered.startswith("### Audience case gate\n\nExact recommendation: **INCOMPLETE**"))
+                        self.assertIn("Expected vs actual action fields: unavailable", rendered)
+                        self.assertIsNone(row["evaluator"])
+                        self.assertIsNone(row["expected"])
+                        self.assertIsNone(row["actual"])
+
+            for name, inconsistent in (("missing", None), ("inconsistent", {"status": "fail", "exactAction": "FAIL"})):
+                with self.subTest(name=name):
+                    completed, rendered, row = run_summary(name, 0, inconsistent, require_success=False)
+                    self.assertNotEqual(completed.returncode, 0, "a zero exit without a valid receipt must block the handoff")
+                    self.assertIsNotNone(row, "publish the incomplete finding for the operator")
+                    self.assertEqual(row["status"], "incomplete")
+                    self.assertIn("**INCOMPLETE**", rendered)
+                    self.assertNotIn(private_marker, rendered)
 
 
 if __name__ == "__main__":
