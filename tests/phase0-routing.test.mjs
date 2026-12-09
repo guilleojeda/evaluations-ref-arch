@@ -45,6 +45,7 @@ test('the CI selector identifies component, shared, and documentation changes ac
   const agentRelease = commit('talk/scripts/deploy-agent.sh');
   const agentCutover = commit('talk/scripts/retire-agent-endpoint.py');
   const referenceSetup = commit('talk/scripts/setup-faulty-reference.py');
+  const referenceDescriptor = commit('talk/scripts/faulty-reference.json');
   const appRelease = commit('talk/scripts/deploy-app.sh');
   const controllerRelease = commit('talk/scripts/deploy-controller.sh');
   const oidcProbe = commit('.github/workflows/oidc-negative.yml');
@@ -70,7 +71,9 @@ test('the CI selector identifies component, shared, and documentation changes ac
   assert.deepEqual(affected(shared, agentRelease), ['agent']);
   assert.deepEqual(affected(agentRelease, agentCutover), ['agent']);
   assert.deepEqual(affected(agentCutover, referenceSetup), ['agent']);
-  assert.deepEqual(affected(referenceSetup, appRelease), ['app']);
+  assert.deepEqual(affected(referenceSetup, referenceDescriptor), ['agent', 'controller'],
+    'the active descriptor feeds both agent publication and controller IAM synthesis');
+  assert.deepEqual(affected(referenceDescriptor, appRelease), ['app']);
   assert.deepEqual(affected(appRelease, controllerRelease), ['controller']);
   assert.deepEqual(affected(controllerRelease, oidcProbe), [],
     'a temporary STS-only proof workflow must not start a product release');

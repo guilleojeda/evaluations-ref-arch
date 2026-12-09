@@ -168,10 +168,124 @@ class MetricObservationTimeTests(unittest.TestCase):
         for result, cutoff in ((early, CUTOFF_ONE), (late, CUTOFF_TWO)):
             self.assertEqual(cutoff, result["referenceTime"])
             self.assertNotIn("observedAt", result)
+            self.assertNotIn(provider_module().METRIC_POINT_TIME_GAP, result.get("gaps", []))
             series = result["observations"][0]
             self.assertEqual(len(series["Timestamps"]), len(series["Values"]))
             self.assertEqual(len(series["Values"]), len(series["observedAt"]))
             self.assertEqual(len(series["Values"]), len(series["availability"]))
+
+    def test_replay_marks_missing_point_clocks_without_rewriting_metric_arrays(self):
+        sources = fixture_sources()
+        sources["metrics"]["observations"] = [
+            {
+                "Id": "inv0",
+                "Label": "Throttles",
+                "Timestamps": ["2026-11-13T10:00:00.000Z", "2026-11-13T10:01:00.000Z"],
+                "Values": [2, 4],
+                "observedAt": [None, "2026-11-13T10:02:00.000Z"],
+                "availableAt": "2026-11-13T10:04:00.000Z",
+                "StatusCode": "Complete",
+            },
+            {
+                "Id": "inv0",
+                "Label": "Throttles",
+                "Timestamps": ["2026-11-13T10:02:00.000Z"],
+                "Values": [7],
+                # Legacy captures used one clock for the whole series.
+                "observedAt": "2026-11-13T10:03:00.000Z",
+                "availableAt": "2026-11-13T10:04:00.000Z",
+                "StatusCode": "Complete",
+            },
+        ]
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "capture.json"
+            provider = provider_module()
+            provider.write_bundle(path, origin=ORIGIN, sources=sources)
+            tools = provider.CapturedEvidenceTools.load(
+                path,
+                reference_time=CUTOFF_TWO,
+                deadline_monotonic=time.monotonic() + 60,
+            )
+            result = tools.read_metrics(
+                resource="inventory",
+                start=START,
+                end=END,
+                metric="Throttles",
+                period_seconds=60,
+            )
+
+        series = result["observations"][0]
+        self.assertEqual(["2026-11-13T10:00:00.000Z", "2026-11-13T10:01:00.000Z", "2026-11-13T10:02:00.000Z"], series["Timestamps"])
+        self.assertEqual([2, 4, 7], series["Values"])
+        self.assertEqual([None, "2026-11-13T10:02:00.000Z", "2026-11-13T10:03:00.000Z"], series["observedAt"])
+        self.assertEqual(["2026-11-13T10:04:00Z"] * 3, series["availability"])
+        warning = provider.METRIC_POINT_TIME_GAP
+        self.assertEqual([warning], [item for item in result["gaps"] if item == warning])
+        self.assertEqual(result, tools._query_results[-1]["result"])
+
+    def test_missing_point_clock_warning_is_limited_to_rows_returned_after_truncation(self):
+        sources = fixture_sources()
+        sources["metrics"]["observations"] = [
+            {
+                "Id": "inv0",
+                "Label": "Throttles",
+                "Timestamps": ["2026-11-13T10:00:00.000Z"],
+                "Values": [2],
+                "availableAt": "2026-11-13T10:01:00.000Z",
+                "StatusCode": "Complete",
+            },
+            {
+                "Id": "inv1",
+                "Label": "Errors",
+                "Timestamps": ["2026-11-13T10:00:00.000Z"],
+                "Values": [3],
+                "observedAt": ["2026-11-13T10:02:00.000Z"],
+                "availableAt": "2026-11-13T10:02:00.000Z",
+                "StatusCode": "Complete",
+            },
+        ]
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "capture.json"
+            provider = provider_module()
+            provider.write_bundle(path, origin=ORIGIN, sources=sources)
+            tools = provider.CapturedEvidenceTools.load(
+                path,
+                reference_time=CUTOFF_TWO,
+                deadline_monotonic=time.monotonic() + 60,
+            )
+            result = tools.read_metrics(
+                resource="inventory",
+                start=START,
+                end=END,
+                period_seconds=60,
+                limit=1,
+            )
+
+        self.assertTrue(result["truncated"])
+        self.assertEqual(1, len(result["observations"]))
+        self.assertEqual([None], result["observations"][0]["observedAt"])
+        self.assertIn(provider.METRIC_POINT_TIME_GAP, result["gaps"])
+
+        # A no-clock row excluded by the metric filter must not create a warning.
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "capture.json"
+            provider.write_bundle(path, origin=ORIGIN, sources=sources)
+            tools = provider.CapturedEvidenceTools.load(
+                path,
+                reference_time=CUTOFF_TWO,
+                deadline_monotonic=time.monotonic() + 60,
+            )
+            result = tools.read_metrics(
+                resource="inventory",
+                start=START,
+                end=END,
+                period_seconds=60,
+                metric="Errors",
+                limit=1,
+            )
+        self.assertNotIn(provider.METRIC_POINT_TIME_GAP, result.get("gaps", []))
 
 
 if __name__ == "__main__":

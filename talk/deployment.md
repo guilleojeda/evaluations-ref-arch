@@ -37,6 +37,8 @@ those values belong in the private release record, not in this file.
 - The trusted deployment workflow remains `.github/workflows/deploy.yml` on
   the approved deployment branch. Keep its exact OIDC subject and protected
   environment trust unchanged.
+- To recover an already-published agent stack, dispatch `agent-infrastructure` on `demo-deploy`.
+  This reconciles infrastructure without republishing the Runtime ZIP or endpoint.
 
 Before a protected publication, bind the source revision, prompt and lock
 digests, package digest, evaluator identity, suite, review manifest, and exact
