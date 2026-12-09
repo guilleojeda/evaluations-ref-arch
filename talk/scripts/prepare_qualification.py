@@ -56,6 +56,10 @@ def _extract_review_inputs(archive_bytes: bytes, destination: Path) -> None:
         members = archive.getmembers()
         for member in members:
             relative = _safe_member(member.name)
+            # The reviewed archive has a root checksum index. Its bytes are
+            # covered by the pinned archive digest; the runner needs only staging/.
+            if relative == Path("SHA256SUMS") and member.isfile():
+                continue
             if relative.parts[0] != "staging":
                 raise ValueError("qualification input archive contains an unexpected path")
             if member.isdir():
