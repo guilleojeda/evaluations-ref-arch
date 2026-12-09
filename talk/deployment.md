@@ -26,19 +26,22 @@ those values belong in the private release record, not in this file.
 
 ## Release boundaries
 
-- Runbook, cue, and recovery-only changes do not publish an agent or mutate
-  hosted resources.
-- Changes to `talk/app/`, `talk/controller/`, or their infrastructure use the
-  corresponding talk deployment job and must preserve the deployed physical
-  names, aliases, tables, roles, alarm, and domains.
-- Changes to `ref-arch/`, the lock, the capture/checker, rubric, suite pointer,
-  packaging, or release gate use the reference agent lane and its protected
-  review. A passing offline example is not qualification.
-- The trusted deployment workflow remains `.github/workflows/deploy.yml` on
-  the approved deployment branch. Keep its exact OIDC subject and protected
-  environment trust unchanged.
-- To recover an already-published agent stack, dispatch `agent-infrastructure` on `demo-deploy`.
-  This reconciles infrastructure without republishing the Runtime ZIP or endpoint.
+PRs and `main` run checks. A push to `demo-deploy` can deploy components whose
+release inputs changed. Editing the presenter's case downloader runs the
+presenter checks. Editing an ordinary test runs validation. Neither change by
+itself ships a component. [Deployment workflow](../.github/workflows/deploy.yml)
+
+| Release input or operation | What runs on `demo-deploy` |
+| --- | --- |
+| Store or controller source or stack | Build and deploy the affected component's checked assembly. |
+| Agent prompt, lock, packaging, release gate or qualification inputs | Run the audience case, qualify the checked ZIP, obtain protected approval for its manifest, publish and reconcile the stack. |
+| Agent infrastructure or alarm adapter alone | Reconcile the stack and adapter while preserving the serving Runtime and endpoints. |
+| `reference-setup` dispatch | Set up Faulty from its reviewed archive. |
+
+For an already-published agent whose stack reconciliation failed, dispatch
+`agent-infrastructure` on `demo-deploy`. To rotate storefront credentials, use
+the app dispatch with the current and next generation. AWS trust identifies
+this workflow by its path, release branch and protected environment.
 
 Before a protected publication, bind the source revision, prompt and lock
 digests, package digest, evaluator identity, suite, review manifest, and exact
