@@ -15,7 +15,6 @@ import copy
 import io
 import json
 import os
-import importlib.util
 from pathlib import Path
 import re
 import sys
@@ -33,19 +32,7 @@ if str(REFERENCE) not in sys.path:
     sys.path.insert(0, str(REFERENCE))
 
 from evidence import normalize_resource_scope  # noqa: E402
-
-_qualification_spec = importlib.util.spec_from_file_location(
-    "qualification_command", REFERENCE / "qualify-repaired.py"
-)
-if _qualification_spec is None or _qualification_spec.loader is None:
-    raise RuntimeError("qualification command is unavailable")
-_qualification = importlib.util.module_from_spec(_qualification_spec)
-_qualification_spec.loader.exec_module(_qualification)
-_read = _qualification._read_file
-_json = _qualification._read_json
-_write_private = _qualification._write_private
-_sha256 = _qualification.sha256_bytes
-_load_manifest_from_zip = _qualification._load_manifest_from_zip
+from qualification_common import load_manifest_from_zip, put_verified_object, read_file, read_json, sha256_bytes, write_private  # noqa: E402
 
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -80,7 +67,7 @@ def _extract_review_inputs(archive_bytes: bytes, destination: Path) -> None:
             source = archive.extractfile(member)
             if source is None:
                 raise ValueError(f"qualification input archive member is unreadable: {member.name}")
-            _write_private(target, source.read())
+            write_private(target, source.read())
     for required in (destination / "staging" / "suite.json", destination / "staging" / "evaluator.json"):
         if not required.is_file() or required.is_symlink():
             raise ValueError(f"qualification input archive is missing {required.name}")
@@ -92,7 +79,7 @@ def _download_review_inputs(
     destination: Path,
     expected_bucket: str,
 ) -> tuple[Path, Path, str]:
-    pointer = _json(pointer_path, "qualification input pointer")
+    pointer = read_json(pointer_path, "qualification input pointer")
     if not isinstance(pointer, Mapping):
         raise ValueError("qualification input pointer must be an object")
     if pointer.get("schemaVersion") != 1 or pointer.get("bucket") != expected_bucket:
@@ -110,15 +97,15 @@ def _download_review_inputs(
     if body is None or not hasattr(body, "read"):
         raise ValueError("qualification input archive has no readable body")
     archive_bytes = body.read()
-    if not isinstance(archive_bytes, bytes) or _sha256(archive_bytes) != archive_sha:
+    if not isinstance(archive_bytes, bytes) or sha256_bytes(archive_bytes) != archive_sha:
         raise ValueError("qualification input archive digest differs from its pointer")
     staging = destination / "staging"
     _extract_review_inputs(archive_bytes, destination)
     suite_path = staging / "suite.json"
     evaluator_path = staging / "evaluator.json"
-    if _sha256(_read(suite_path, "reviewed suite")) != suite_sha:
+    if sha256_bytes(read_file(suite_path, "reviewed suite")) != suite_sha:
         raise ValueError("reviewed suite digest differs from its pointer")
-    if _sha256(_read(evaluator_path, "evaluator descriptor")) != evaluator_sha:
+    if sha256_bytes(read_file(evaluator_path, "evaluator descriptor")) != evaluator_sha:
         raise ValueError("evaluator descriptor digest differs from its pointer")
     return suite_path, evaluator_path, str(archive_sha)
 
@@ -209,9 +196,9 @@ def prepare(
 ) -> dict[str, Any]:
     if not bucket or not isinstance(alarm_arn, str) or not alarm_arn.strip():
         raise ValueError("evidence bucket and alarm ARN are required")
-    artifact = _read(artifact_path, "checked Runtime ZIP")
+    artifact = read_file(artifact_path, "checked Runtime ZIP")
     try:
-        manifest, artifact_sha, prompt_sha = _load_manifest_from_zip(artifact_path)
+        manifest, artifact_sha, prompt_sha = load_manifest_from_zip(artifact_path)
         with zipfile.ZipFile(io.BytesIO(artifact)) as archive:
             prompt = archive.read("prompt.py")
     except (ValueError, zipfile.BadZipFile, KeyError) as exc:
@@ -224,7 +211,7 @@ def prepare(
     session = boto3.Session(region_name=region)
     s3 = session.client("s3")
     suite_path, evaluator_path, input_sha = _download_review_inputs(s3, pointer_path, output_root / "inputs", bucket)
-    evaluator = _json(evaluator_path, "evaluator descriptor")
+    evaluator = read_json(evaluator_path, "evaluator descriptor")
     if not isinstance(evaluator, Mapping) or not isinstance(evaluator.get("evaluatorId"), str):
         raise ValueError("evaluator descriptor is missing evaluatorId")
     evaluator_readback = session.client("bedrock-agentcore-control").get_evaluator(
@@ -236,11 +223,11 @@ def prepare(
 
     prefix = f"{STAGING_PREFIX}/{artifact_sha}"
     artifact_key = f"{prefix}/runtime.zip"
-    artifact_version = _qualification._put_verified_object(s3, bucket, artifact_key, artifact, "application/zip")
+    artifact_version = put_verified_object(s3, bucket, artifact_key, artifact, "application/zip")
     source_key = f"{prefix}/prompt.py"
-    source_version = _qualification._put_verified_object(s3, bucket, source_key, prompt, "text/x-python")
-    reference = _json(reference_path, "faulty reference")
-    template = _json(runtime_template_path, "checked Runtime template")
+    source_version = put_verified_object(s3, bucket, source_key, prompt, "text/x-python")
+    reference = read_json(reference_path, "faulty reference")
+    template = read_json(runtime_template_path, "checked Runtime template")
     if not isinstance(reference, Mapping) or not isinstance(template, Mapping):
         raise ValueError("talk qualification descriptors must be JSON objects")
     configuration = _build_runtime_configuration(
@@ -255,7 +242,7 @@ def prepare(
     )
     configuration_body = json.dumps(configuration, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8") + b"\n"
     configuration_key = f"{prefix}/runtime-configuration.json"
-    configuration_version = _qualification._put_verified_object(s3, bucket, configuration_key, configuration_body, "application/json")
+    configuration_version = put_verified_object(s3, bucket, configuration_key, configuration_body, "application/json")
     adapter = reference.get("adapter")
     controller = reference.get("controller")
     if not isinstance(adapter, Mapping) or not isinstance(controller, Mapping):
@@ -271,9 +258,9 @@ def prepare(
         "source_spec": output_root / "source-spec.json",
         "configuration_spec": output_root / "configuration-spec.json",
     }
-    _write_private(paths["runtime_configuration"], configuration_body)
-    _write_private(paths["adapter"], json.dumps({key: adapter[key] for key in ("functionArn", "codeSha256", "tracingMode") if key in adapter}, sort_keys=True).encode() + b"\n")
-    _write_private(paths["controller"], json.dumps(controller, sort_keys=True).encode() + b"\n")
+    write_private(paths["runtime_configuration"], configuration_body)
+    write_private(paths["adapter"], json.dumps({key: adapter[key] for key in ("functionArn", "codeSha256", "tracingMode") if key in adapter}, sort_keys=True).encode() + b"\n")
+    write_private(paths["controller"], json.dumps(controller, sort_keys=True).encode() + b"\n")
 
     def spec(key: str, digest: str, version: str) -> dict[str, str]:
         value = {"bucket": bucket, "key": key, "sha256": digest}
@@ -283,9 +270,9 @@ def prepare(
 
     artifact_spec = spec(artifact_key, artifact_sha, artifact_version)
     source_spec = spec(source_key, prompt_sha, source_version)
-    configuration_spec = spec(configuration_key, _sha256(configuration_body), configuration_version)
+    configuration_spec = spec(configuration_key, sha256_bytes(configuration_body), configuration_version)
     for name, value in (("artifact_spec", artifact_spec), ("source_spec", source_spec), ("configuration_spec", configuration_spec)):
-        _write_private(paths[name], json.dumps(value, sort_keys=True).encode() + b"\n")
+        write_private(paths[name], json.dumps(value, sort_keys=True).encode() + b"\n")
     return {
         "input_sha256": input_sha,
         "artifact_sha256": artifact_sha,

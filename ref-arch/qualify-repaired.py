@@ -45,6 +45,13 @@ from release_gate import (  # noqa: E402
     sha256_bytes,
     sha256_json,
 )
+from qualification_common import (  # noqa: E402
+    load_manifest_from_zip as _load_manifest_from_zip,
+    put_verified_object as _put_verified_object,
+    read_file as _read_file,
+    read_json as _read_json,
+    write_private as _write_private,
+)
 
 
 SCHEMA_VERSION = 1
@@ -63,47 +70,12 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def _read_file(path: Path, label: str) -> bytes:
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"{label} is unavailable or is a symlink: {path}")
-    try:
-        return path.read_bytes()
-    except OSError as exc:
-        raise ValueError(f"{label} is unavailable: {path}") from exc
-
-
-def _read_json(path: Path, label: str) -> Any:
-    raw = _read_file(path, label)
-    try:
-        return json.loads(raw.decode("utf-8"), parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
-        raise ValueError(f"{label} is not valid UTF-8 JSON") from exc
-
-
 def _private_root(path: Path) -> Path:
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     if path.is_symlink() or not path.is_dir():
         raise ValueError("qualification output root must be a private directory")
     path.chmod(0o700)
     return path
-
-
-def _write_private(path: Path, value: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path.parent.chmod(0o700)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    if temporary.exists() or temporary.is_symlink():
-        temporary.unlink()
-    try:
-        with temporary.open("xb") as stream:
-            stream.write(value)
-            stream.flush()
-            os.fsync(stream.fileno())
-        temporary.chmod(stat.S_IRUSR | stat.S_IWUSR)
-        os.replace(temporary, path)
-        path.chmod(stat.S_IRUSR | stat.S_IWUSR)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def _copy_private(source: Path, destination: Path, label: str) -> tuple[bytes, str]:
@@ -194,42 +166,6 @@ def _load_roster(suite_path: Path) -> tuple[list[tuple[str, str, str]], dict[str
             }
         )
     return roster, {"schemaVersion": suite.get("schemaVersion"), "cases": entries}, suite_digest
-
-
-def _load_manifest_from_zip(runtime_zip: Path) -> tuple[dict[str, Any], str, str]:
-    """Read the schema-v2 manifest and the packaged prompt.py identity.
-
-    ``promptSha256`` in the manifest is the effective ``SYSTEM_PROMPT``
-    digest.  It is intentionally different from the digest of the packaged
-    ``prompt.py`` source file, which is the object the publisher later reads
-    from S3.  Keep both identities at the qualification boundary.
-    """
-
-    raw = _read_file(runtime_zip, "Runtime ZIP")
-    try:
-        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            names = archive.namelist()
-            if len(names) != len(set(names)):
-                raise ValueError("Runtime ZIP contains duplicate paths")
-            manifest = json.loads(archive.read("agent-manifest.json").decode("utf-8"))
-            prompt_file = archive.read("prompt.py")
-    except (zipfile.BadZipFile, KeyError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError("Runtime ZIP is not a valid package with agent-manifest.json") from exc
-    if not isinstance(manifest, dict):
-        raise ValueError("Runtime ZIP manifest is not an object")
-    if manifest.get("schemaVersion") != 2:
-        raise ValueError("Runtime ZIP manifest schema is unsupported")
-    prompt_sha = manifest.get("promptSha256")
-    revision = manifest.get("sourceRevision")
-    if not isinstance(prompt_sha, str) or not SHA256_RE.fullmatch(prompt_sha):
-        raise ValueError("Runtime ZIP manifest promptSha256 is invalid")
-    if not isinstance(revision, str) or not REVISION_RE.fullmatch(revision):
-        raise ValueError("Runtime ZIP manifest sourceRevision is invalid")
-    prompt_file_sha256 = sha256_bytes(prompt_file)
-    runtime_sources = manifest.get("runtimeSourceFiles")
-    if not isinstance(runtime_sources, Mapping) or runtime_sources.get("prompt.py") != prompt_file_sha256:
-        raise ValueError("Runtime ZIP manifest prompt.py source digest differs")
-    return manifest, sha256_bytes(raw), prompt_file_sha256
 
 
 def _row_identity(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -734,26 +670,6 @@ def _upload_private_object(*, bucket: str, key: str, body: bytes, region: str, c
 
     client = boto3.Session(region_name=region).client("s3")
     _put_verified_object(client, bucket, key, body, content_type)
-
-
-def _put_verified_object(client, bucket: str, key: str, body: bytes, content_type: str) -> str:
-    """Create immutable evidence, or verify the bytes a previous attempt retained."""
-    from botocore.exceptions import ClientError
-
-    digest = sha256_bytes(body)
-    try:
-        client.put_object(
-            Bucket=bucket, Key=key, Body=body, ContentType=content_type,
-            Metadata={"sha256": digest}, ServerSideEncryption="AES256", IfNoneMatch="*",
-        )
-    except ClientError as error:
-        if str(error.response.get("Error", {}).get("Code")) not in {"412", "PreconditionFailed"}:
-            raise
-    existing = client.get_object(Bucket=bucket, Key=key)
-    if sha256_bytes(existing["Body"].read()) != digest:
-        raise RuntimeError(f"private S3 object content readback differs: {key}")
-    version = existing.get("VersionId")
-    return str(version) if isinstance(version, str) and version.lower() not in {"", "none", "null"} else ""
 
 
 def _finalize_private_review(

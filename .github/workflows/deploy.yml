@@ -435,32 +435,39 @@ jobs:
           RUNTIME_TEMPLATE: ${{ github.workspace }}/.artifacts/agent/cdk/IncidentTriageDemoAgent.template.json
           SOURCE_REVISION: ${{ github.sha }}
           ALARM_ARN: ${{ env.PHASE20_ALARM_ARN }}
+          QUALIFICATION_ROOT: ${{ runner.temp }}/phase20-qualification
         run: |
           set -euo pipefail
+          mkdir -p "$PREPARE_ROOT" "$QUALIFICATION_ROOT"
           result="$PREPARE_ROOT/prepared.json"
+          set +e
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python talk/scripts/prepare_qualification.py \
             --artifact "$ARTIFACT_PATH" --pointer "$INPUT_POINTER" --output-root "$PREPARE_ROOT" \
             --reference "$REFERENCE_PATH" --runtime-template "$RUNTIME_TEMPLATE" \
             --bucket "$INPUT_BUCKET" --source-revision "$SOURCE_REVISION" --alarm-arn "$ALARM_ARN" \
-            --region "$AWS_REGION" > "$result"
-          jq -e '.status == "prepared" and (.artifact_sha256 | test("^[0-9a-f]{64}$"))' "$result" >/dev/null
-          for field in suite evaluator runtime_configuration artifact_spec source_spec configuration_spec adapter controller artifact_sha256 artifact_key artifact_version input_sha256; do
-            echo "$field=$(jq -er --arg field "$field" '.[$field]' "$result")" >> "$GITHUB_OUTPUT"
-          done
+            --region "$AWS_REGION" > "$result" 2> "$QUALIFICATION_ROOT/preparation.stderr.log"
+          prepare_status=$?
+          set -e
+          if [[ "$prepare_status" -ne 0 ]] || ! jq -e '.status == "prepared" and (.artifact_sha256 | test("^[0-9a-f]{64}$"))' "$result" >/dev/null 2>/dev/null; then
+            [[ "$prepare_status" -ne 0 ]] || prepare_status=2
+            printf 'Qualification preparation failed before evaluation (status=%s).\n' "$prepare_status" > "$QUALIFICATION_ROOT/qualification.stderr.log"
+            echo "Qualification preparation failed before evaluation (status=$prepare_status)." >&2
+            exit "${prepare_status:-2}"
+          fi
       - name: Run the checked package qualification
         id: qualification
         shell: bash
         env:
-          SUITE_PATH: ${{ steps.inputs.outputs.suite }}
-          EVALUATOR_PATH: ${{ steps.inputs.outputs.evaluator }}
+          SUITE_PATH: ${{ runner.temp }}/phase20-inputs/inputs/staging/suite.json
+          EVALUATOR_PATH: ${{ runner.temp }}/phase20-inputs/inputs/staging/evaluator.json
           RUNTIME_ZIP: ${{ github.workspace }}/.artifacts/agent/runtime.zip
           QUALIFICATION_ROOT: ${{ runner.temp }}/phase20-qualification
-          RUNTIME_CONFIGURATION: ${{ steps.inputs.outputs.runtime_configuration }}
-          ARTIFACT_SPEC: ${{ steps.inputs.outputs.artifact_spec }}
-          SOURCE_SPEC: ${{ steps.inputs.outputs.source_spec }}
-          CONFIGURATION_SPEC: ${{ steps.inputs.outputs.configuration_spec }}
-          ADAPTER_SPEC: ${{ steps.inputs.outputs.adapter }}
-          CONTROLLER_SPEC: ${{ steps.inputs.outputs.controller }}
+          RUNTIME_CONFIGURATION: ${{ runner.temp }}/phase20-inputs/runtime-configuration.json
+          ARTIFACT_SPEC: ${{ runner.temp }}/phase20-inputs/artifact-spec.json
+          SOURCE_SPEC: ${{ runner.temp }}/phase20-inputs/source-spec.json
+          CONFIGURATION_SPEC: ${{ runner.temp }}/phase20-inputs/configuration-spec.json
+          ADAPTER_SPEC: ${{ runner.temp }}/phase20-inputs/adapter.json
+          CONTROLLER_SPEC: ${{ runner.temp }}/phase20-inputs/controller.json
           EVIDENCE_BUCKET: ${{ env.PHASE20_EVIDENCE_BUCKET }}
           EVIDENCE_PREFIX: agent-evaluation/phase20/${{ steps.artifact.outputs.artifact_sha256 }}
           ALARM_ARN: ${{ env.PHASE20_ALARM_ARN }}
@@ -494,27 +501,15 @@ jobs:
           qualify_status=$?
           set -e
           receipt_path="$QUALIFICATION_ROOT/repaired-qualification.json"
-          if [[ -s "$receipt_path" ]] && jq -e '.artifact.sha256 and .source.sha256 and .configuration.sha256 and .reviewManifestSha256 and .servingArtifact.bucket and .servingArtifact.key' "$receipt_path" >/dev/null; then
+          if [[ -s "$receipt_path" ]] && jq -e '.artifact.sha256 and .source.sha256 and .configuration.sha256 and .reviewManifestSha256 and .servingArtifact.bucket and .servingArtifact.key' "$receipt_path" >/dev/null 2>/dev/null; then
             echo "qualification=$receipt_path" >> "$GITHUB_OUTPUT"
           else
+            printf 'Qualification command returned no valid receipt; treating the result as incomplete.\n' >> "$QUALIFICATION_ROOT/qualification.stderr.log"
+            echo 'Qualification command returned no valid receipt; treating the result as incomplete.' >&2
+            [[ "$qualify_status" -ne 0 ]] || qualify_status=2
             echo 'qualification=' >> "$GITHUB_OUTPUT"
           fi
           echo "exit_status=$qualify_status" >> "$GITHUB_OUTPUT"
-      - name: Preserve private qualification diagnostics
-        if: >-
-          always() && (steps.qualification.outcome == 'failure' ||
-          steps.qualification.outputs.exit_status != '0')
-        shell: bash
-        env:
-          EVIDENCE_BUCKET: ${{ env.PHASE20_EVIDENCE_BUCKET }}
-          EVIDENCE_PREFIX: agent-evaluation/phase20/${{ steps.artifact.outputs.artifact_sha256 }}
-          QUALIFICATION_ROOT: ${{ runner.temp }}/phase20-qualification
-        run: |
-          set -euo pipefail
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python ref-arch/qualify-repaired.py preserve-diagnostics \
-            --diagnostic-root "$QUALIFICATION_ROOT" --bucket "$EVIDENCE_BUCKET" \
-            --prefix "$EVIDENCE_PREFIX" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
-            --region "$AWS_REGION"
       - name: Verify the private review manifest readback
         id: review_readback
         if: always() && steps.qualification.outputs.qualification != ''
@@ -540,20 +535,60 @@ jobs:
           QUALIFICATION_PATH: ${{ steps.qualification.outputs.qualification }}
         run: |
           set -euo pipefail
+          set +e
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python ref-arch/qualify-repaired.py handoff \
             --qualification "$QUALIFICATION_PATH" \
-            --artifact-sha256 "${{ steps.inputs.outputs.artifact_sha256 }}" \
+            --artifact-sha256 "${{ steps.artifact.outputs.artifact_sha256 }}" \
             --expected-bucket "${{ env.PHASE20_EVIDENCE_BUCKET }}" \
             --summary-output "$GITHUB_STEP_SUMMARY" --github-output "$GITHUB_OUTPUT" \
             --region "$AWS_REGION"
+          handoff_status=$?
+          set -e
+          if [[ "$handoff_status" -ne 0 ]]; then
+            printf 'Qualification handoff validation failed before publication.\n' >> "$(dirname "$QUALIFICATION_PATH")/qualification.stderr.log"
+            echo 'Qualification handoff validation failed before publication.' >&2
+            exit "$handoff_status"
+          fi
+      - name: Preserve private qualification diagnostics
+        if: >-
+          always() && (steps.qualification.outcome != 'success' ||
+          steps.qualification.outputs.exit_status != '0' ||
+          steps.review_readback.outcome == 'failure' ||
+          steps.receipt.outcome == 'failure')
+        shell: bash
+        env:
+          EVIDENCE_BUCKET: ${{ env.PHASE20_EVIDENCE_BUCKET }}
+          EVIDENCE_PREFIX: agent-evaluation/phase20/${{ steps.artifact.outputs.artifact_sha256 }}
+          QUALIFICATION_ROOT: ${{ runner.temp }}/phase20-qualification
+        run: |
+          set -euo pipefail
+          mkdir -p "$QUALIFICATION_ROOT"
+          if [[ "${{ steps.review_readback.outcome }}" == failure ]]; then
+            printf 'Private qualification review readback failed before the protected handoff.\n' >> "$QUALIFICATION_ROOT/qualification.stderr.log"
+          fi
+          if [[ "${{ steps.receipt.outcome }}" == failure ]]; then
+            printf 'Private qualification handoff validation failed before publication.\n' >> "$QUALIFICATION_ROOT/qualification.stderr.log"
+          fi
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python ref-arch/qualify-repaired.py preserve-diagnostics \
+            --diagnostic-root "$QUALIFICATION_ROOT" --bucket "$EVIDENCE_BUCKET" \
+            --prefix "$EVIDENCE_PREFIX" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --region "$AWS_REGION"
       - name: Fail closed on rejected or incomplete qualification
-        if: always() && steps.qualification.outputs.exit_status != '0'
+        if: >-
+          always() && (steps.qualification.outputs.exit_status != '0' ||
+          steps.review_readback.outcome != 'success' ||
+          steps.receipt.outcome != 'success')
         shell: bash
         env:
           QUALIFY_STATUS: ${{ steps.qualification.outputs.exit_status }}
+          REVIEW_READBACK_STATUS: ${{ steps.review_readback.outcome }}
+          RECEIPT_STATUS: ${{ steps.receipt.outcome }}
         run: |
           set -euo pipefail
           echo "Package qualification did not produce an eligible candidate (exit=$QUALIFY_STATUS)" >&2
+          if [[ "${REVIEW_READBACK_STATUS:-skipped}" != success || "${RECEIPT_STATUS:-skipped}" != success ]]; then
+            exit 2
+          fi
           exit "${QUALIFY_STATUS:-2}"
 
   publish-repaired:

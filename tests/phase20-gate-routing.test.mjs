@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
@@ -109,6 +109,14 @@ function roleTargets(jobBody) {
 
 function steps(jobBody) {
   return jobBody.split(/(?=^      - name:)/m).filter((block) => /^      - name:/m.test(block));
+}
+
+function stepRun(jobBody, pattern) {
+  const block = steps(jobBody).find((candidate) => pattern.test(candidate));
+  assert.ok(block, `missing workflow step matching ${pattern}`);
+  const match = block.match(/\n        run: \|\n([\s\S]*?)(?=\n      - name:|$)/);
+  assert.ok(match, `step ${pattern} must expose an executable shell block`);
+  return match[1].replace(/^ {10}/gm, '');
 }
 
 function stepIndex(jobBody, pattern) {
@@ -288,6 +296,152 @@ test('qualification summary renders the safe phase20 section through its owner c
   }
 });
 
+function fakeUv(directory) {
+  const bin = join(directory, 'bin');
+  mkdirSync(bin);
+  const executable = join(bin, 'uv');
+  writeFileSync(executable, `#!/bin/sh
+case "${'${FAKE_UV_MODE:-}'}" in
+  prepare)
+    if [ "${'${FAKE_PREPARE_RESULT:-prepared}'}" = malformed ]; then
+      printf '%s\\n' '{"status":"error","reason":"private preparation detail"}'
+    else
+      printf '%s\\n' '{"status":"prepared","artifact_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
+    fi
+    ;;
+  qualify)
+    if [ "${'${FAKE_RECEIPT:-missing}'}" = malformed ]; then
+      printf '%s' '{}' > "${'${QUALIFICATION_ROOT}'}/repaired-qualification.json"
+    fi
+    printf '%s\\n' '{"status":"review_required"}'
+    ;;
+  handoff)
+    exit 1
+    ;;
+  *)
+    exit 99
+    ;;
+esac
+`);
+  chmodSync(executable, 0o755);
+  return bin;
+}
+
+function runWorkflowShell(script, env) {
+  return spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
+    cwd: new URL('..', import.meta.url).pathname,
+    encoding: 'utf8',
+    env,
+  });
+}
+
+test('fresh qualification preparation creates its root and fails safely on malformed preparation', () => {
+  const evaluate = jobs()['evaluate-agent'];
+  const preparation = stepRun(evaluate, /Prepare reviewed inputs and private qualification staging/);
+  const directory = mkdtempSync(join(tmpdir(), 'phase20-prepare-step-'));
+  try {
+    const bin = fakeUv(directory);
+    const prepareRoot = join(directory, 'runner-temp', 'phase20-inputs');
+    const qualificationRoot = join(directory, 'runner-temp', 'phase20-qualification');
+    const base = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      FAKE_UV_MODE: 'prepare',
+      PREPARE_ROOT: prepareRoot,
+      QUALIFICATION_ROOT: qualificationRoot,
+      GITHUB_OUTPUT: join(directory, 'github-output'),
+      AWS_REGION: 'us-east-1',
+      INPUT_BUCKET: 'private-evidence',
+      INPUT_POINTER: join(directory, 'pointer.json'),
+      ARTIFACT_PATH: join(directory, 'runtime.zip'),
+      REFERENCE_PATH: join(directory, 'reference.json'),
+      RUNTIME_TEMPLATE: join(directory, 'template.json'),
+      SOURCE_REVISION: 'a'.repeat(40),
+      ALARM_ARN: 'arn:alarm',
+    };
+    const prepared = runWorkflowShell(preparation, base);
+    assert.equal(prepared.status, 0, prepared.stderr);
+    assert.ok(existsSync(prepareRoot), 'preparation must create its output root before redirecting output');
+
+    const malformed = runWorkflowShell(preparation, { ...base, FAKE_PREPARE_RESULT: 'malformed' });
+    assert.notEqual(malformed.status, 0, 'malformed preparation must fail the step');
+    assert.match(malformed.stderr, /failed before evaluation/);
+    assert.doesNotMatch(malformed.stderr, /private preparation detail/);
+    assert.match(readFileSync(join(qualificationRoot, 'qualification.stderr.log'), 'utf8'), /failed before evaluation/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('missing or malformed receipts and handoff failures fail closed on a fresh runner', () => {
+  const evaluate = jobs()['evaluate-agent'];
+  const qualification = stepRun(evaluate, /Run the checked package qualification/);
+  const handoff = stepRun(evaluate, /Publish only the safe qualification handoff/)
+    .replaceAll('${{ steps.artifact.outputs.artifact_sha256 }}', 'a'.repeat(64))
+    .replaceAll('${{ env.PHASE20_EVIDENCE_BUCKET }}', 'private-evidence');
+  const failClosed = stepRun(evaluate, /Fail closed on rejected or incomplete qualification/);
+  const directory = mkdtempSync(join(tmpdir(), 'phase20-qualification-step-'));
+  try {
+    const bin = fakeUv(directory);
+    for (const receiptMode of ['missing', 'malformed']) {
+      const qualificationRoot = join(directory, `runner-${receiptMode}`, 'phase20-qualification');
+      const output = join(directory, `runner-${receiptMode}`, 'github-output');
+      const result = runWorkflowShell(qualification, {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        FAKE_UV_MODE: 'qualify',
+        FAKE_RECEIPT: receiptMode,
+        QUALIFICATION_ROOT: qualificationRoot,
+        GITHUB_OUTPUT: output,
+        RUNTIME_ZIP: join(directory, 'runtime.zip'),
+        SUITE_PATH: join(directory, 'suite.json'),
+        EVALUATOR_PATH: join(directory, 'evaluator.json'),
+        RUNTIME_CONFIGURATION: join(directory, 'runtime-configuration.json'),
+        ARTIFACT_SPEC: join(directory, 'artifact-spec.json'),
+        SOURCE_SPEC: join(directory, 'source-spec.json'),
+        CONFIGURATION_SPEC: join(directory, 'configuration-spec.json'),
+        ADAPTER_SPEC: join(directory, 'adapter.json'),
+        CONTROLLER_SPEC: join(directory, 'controller.json'),
+        EVIDENCE_BUCKET: 'private-evidence',
+        EVIDENCE_PREFIX: `agent-evaluation/phase20/${'a'.repeat(64)}`,
+        ALARM_ARN: 'arn:alarm',
+        GITHUB_SHA: 'a'.repeat(40),
+      });
+      assert.equal(result.status, 0, result.stderr);
+      const outputText = readFileSync(output, 'utf8');
+      assert.match(outputText, /qualification=\n/);
+      assert.match(outputText, /exit_status=2\n/);
+      assert.match(readFileSync(join(qualificationRoot, 'qualification.stderr.log'), 'utf8'), /no valid receipt/);
+      const failed = runWorkflowShell(failClosed, {
+        ...process.env, QUALIFY_STATUS: '2', REVIEW_READBACK_STATUS: 'skipped', RECEIPT_STATUS: 'skipped',
+      });
+      assert.equal(failed.status, 2, failed.stderr);
+    }
+
+    const handoffRoot = join(directory, 'handoff', 'phase20-qualification');
+    mkdirSync(handoffRoot, { recursive: true });
+    const qualificationPath = join(handoffRoot, 'repaired-qualification.json');
+    writeFileSync(qualificationPath, '{}');
+    const handoffResult = runWorkflowShell(handoff, {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      FAKE_UV_MODE: 'handoff',
+      QUALIFICATION_PATH: qualificationPath,
+      GITHUB_OUTPUT: join(directory, 'handoff-output'),
+      GITHUB_STEP_SUMMARY: join(directory, 'handoff-summary'),
+      AWS_REGION: 'us-east-1',
+    });
+    assert.equal(handoffResult.status, 1);
+    assert.match(handoffResult.stderr, /handoff validation failed/);
+    const handoffFailed = runWorkflowShell(failClosed, {
+      ...process.env, QUALIFY_STATUS: '0', REVIEW_READBACK_STATUS: 'success', RECEIPT_STATUS: 'failure',
+    });
+    assert.equal(handoffFailed.status, 2, handoffFailed.stderr);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('quality gate and protected publication use isolated roles, dependencies, and the pending artifact', () => {
   const [buildName, build] = buildJob();
   const [gateName, gate] = gateJob(buildName);
@@ -332,6 +486,10 @@ test('quality gate and protected publication use isolated roles, dependencies, a
     'qualification diagnostics must not be published as a public artifact or echoed raw');
   requireMatch(gate, /id:\s*review_readback[\s\S]*Publish only the safe qualification handoff[\s\S]*steps\.review_readback\.outcome\s*==\s*['"]success['"]/,
     'public qualification summary must require a successful private manifest readback');
+  const failClosed = steps(gate).find((block) => /Fail closed on rejected or incomplete qualification/.test(block));
+  assert.ok(failClosed, 'qualification failures must have a final fail-closed step');
+  requireMatch(failClosed, /REVIEW_READBACK_STATUS|steps\.review_readback\.outcome/, 'readback failure must fail the gate');
+  requireMatch(failClosed, /RECEIPT_STATUS|steps\.receipt\.outcome/, 'handoff failure must fail the gate');
   assert.ok(runStepIndex(gate, /(?:sha256sum|sha256|artifactSha256)/i) >= 0,
     'the gate must record package identity in an executed check');
   requireAbsent(gate, /continue-on-error:\s*true/i, 'machine rejection/incompleteness must fail the gate');
