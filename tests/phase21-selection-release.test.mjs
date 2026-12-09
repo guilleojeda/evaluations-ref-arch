@@ -44,7 +44,16 @@ function makeRoutingFixture(t, prefix = 'agent-selection-route-') {
       .replaceAll('${{ github.sha }}', head);
     const outputFile = join(outputDir, head);
     execFileSync('bash', ['-euo', 'pipefail', '-c', shell], {
-      cwd: repo, env: { ...process.env, GITHUB_OUTPUT: outputFile, GITHUB_SHA: head },
+      cwd: repo,
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: outputFile,
+        GITHUB_SHA: head,
+        ROUTE_EVENT_NAME: 'push',
+        ROUTE_REF: 'refs/heads/demo-deploy',
+        ROUTE_SHA: head,
+        ROUTE_BEFORE: base,
+      },
     });
     return Object.fromEntries(readFileSync(outputFile, 'utf8').trim().split('\n').map((line) => {
       const split = line.indexOf('=');
@@ -167,6 +176,38 @@ test('a real prompt plus validation change still requires qualification', (t) =>
     'a real prompt change must retain qualification when a validation test is present');
   assert.equal(route.reconcile_after_gate, 'true',
     'a qualified prompt change must retain post-publication reconciliation');
+});
+
+test('an app release keeps its deploy route when an agent validation test changes with it', (t) => {
+  const { commit, pushRoute } = makeRoutingFixture(t, 'app-with-agent-test-');
+  const base = commit({ 'README.md': 'baseline' });
+  const route = pushRoute(base, commit({
+    'talk/app/src/inventory.ts': 'app runtime',
+    'tests/phase4_agent_runtime_test.py': 'agent validation',
+  }));
+
+  assert.deepEqual(JSON.parse(route.check_components), ['app']);
+  assert.deepEqual(JSON.parse(route.agent_components), ['agent']);
+  assert.deepEqual(JSON.parse(route.deploy_components), ['app']);
+  assert.equal(route.qualification_required, 'false');
+  assert.equal(route.reconcile_after_gate, 'false');
+});
+
+test('ordinary app and controller validation changes run checks without hosted release work', (t) => {
+  const { commit, pushRoute } = makeRoutingFixture(t, 'ordinary-component-test-');
+  let base = commit({ 'README.md': 'baseline' });
+  const app = pushRoute(base, commit({ 'tests/phase1-deploy.test.mjs': 'app validation' }));
+  assert.deepEqual(JSON.parse(app.check_components), ['app']);
+  assert.deepEqual(JSON.parse(app.agent_components), []);
+  assert.deepEqual(JSON.parse(app.deploy_components), []);
+  assert.equal(app.qualification_required, 'false');
+
+  base = commit({ 'README.md': 'next baseline' });
+  const controller = pushRoute(base, commit({ 'tests/phase2-controller-deploy.test.mjs': 'controller validation' }));
+  assert.deepEqual(JSON.parse(controller.check_components), ['controller']);
+  assert.deepEqual(JSON.parse(controller.agent_components), []);
+  assert.deepEqual(JSON.parse(controller.deploy_components), []);
+  assert.equal(controller.qualification_required, 'false');
 });
 
 test('existing mixed component promotion behavior remains unchanged', (t) => {

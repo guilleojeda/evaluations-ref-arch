@@ -62,11 +62,24 @@ function makeGitFixture(t) {
   return { repository, git, commit };
 }
 
-function affected(selector, repository, base, candidate, mode) {
-  const args = [selector, base, candidate];
-  if (mode) args.push(mode);
-  const output = execFileSync(process.execPath, args, { cwd: repository, encoding: 'utf8' }).trim();
-  return mode ? output : JSON.parse(output).sort();
+function affected(selector, repository, base, candidate) {
+  const output = execFileSync(process.execPath, [selector, base, candidate], {
+    cwd: repository,
+    encoding: 'utf8',
+  }).trim();
+  return JSON.parse(output).sort();
+}
+
+function route(selector, repository, base, candidate) {
+  const output = execFileSync(process.execPath, [selector, '--route', base, candidate], {
+    cwd: repository,
+    encoding: 'utf8',
+  }).trim();
+  return Object.fromEntries(output.split('\n').map((line) => {
+    const split = line.indexOf('=');
+    const value = line.slice(split + 1);
+    return [line.slice(0, split), value === 'true' || value === 'false' ? value === 'true' : value];
+  }));
 }
 
 test('the presenter checkout owns live components while ref-arch owns the agent and evaluation', () => {
@@ -204,7 +217,7 @@ test('talk/scripts/affected-stacks.mjs routes the moved components and reference
     ['talk/agent/alarm_adapter.py', ['agent']],
     ['talk/infrastructure/agent/stack.ts', ['agent']],
     ['talk/scripts/deploy-agent.sh', ['agent']],
-    ['talk/scripts/prepare_audience_gate.py', ['agent']],
+    ['talk/scripts/prepare_audience_gate.py', []],
     ['talk/agent/audience-input.json', ['agent']],
     ['talk/agent/qualification-input.json', ['agent']],
     ['ref-arch/prompt.py', ['agent']],
@@ -239,13 +252,13 @@ test('talk/scripts/affected-stacks.mjs routes the moved components and reference
   const mixedAdapterAndPrompt = commit(['talk/agent/alarm_adapter.py', 'ref-arch/prompt.py']);
   assert.deepEqual(affected(selector, repository, previous, mixedAdapterAndPrompt), ['agent'],
     'a mixed adapter and reference-prompt change remains in the agent lane');
-  assert.equal(affected(selector, repository, previous, mixedAdapterAndPrompt, '--agent-infrastructure-only'), 'false',
+  assert.equal(route(selector, repository, previous, mixedAdapterAndPrompt).agent_infrastructure_only, false,
     'a mixed adapter and prompt change requires the full agent lane');
 
   const adapterOnly = commit('talk/agent/alarm_adapter.py');
-  assert.equal(affected(selector, repository, mixedAdapterAndPrompt, adapterOnly, '--agent-infrastructure-only'), 'true',
+  assert.equal(route(selector, repository, mixedAdapterAndPrompt, adapterOnly).agent_infrastructure_only, true,
     'adapter-only changes retain the agent-infrastructure fast path');
   const controllerChange = commit('talk/controller/src/store.ts');
-  assert.equal(affected(selector, repository, adapterOnly, controllerChange, '--agent-infrastructure-only'), 'false',
+  assert.equal(route(selector, repository, adapterOnly, controllerChange).agent_infrastructure_only, false,
     'controller changes must not use the agent-infrastructure-only fast path');
 });

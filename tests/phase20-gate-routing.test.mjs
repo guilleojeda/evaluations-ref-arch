@@ -31,7 +31,7 @@ function requireAbsent(value, pattern, message) {
 }
 
 function routeScript() {
-  const match = workflow.match(/      - name: Select changed components\n[\s\S]*?\n        run: \|\n([\s\S]*?)(?=^      - name:)/m);
+  const match = workflow.match(/      - name: Select changed components\n[\s\S]*?\n        run: \|\n(          node talk\/scripts\/affected-stacks\.mjs --route >> "\$GITHUB_OUTPUT"\n)/m);
   assert.ok(match, 'workflow must expose its route shell');
   return match[1].replace(/^ {10}/gm, '');
 }
@@ -49,6 +49,8 @@ function runDispatch({ component = 'agent', ref = demoRef, rotationFrom = '', ro
     env: {
       ...process.env,
       GITHUB_OUTPUT: output,
+      ROUTE_EVENT_NAME: 'workflow_dispatch',
+      ROUTE_REF: ref,
       DISPATCH_COMPONENT: component,
       DISPATCH_ROTATION_FROM: rotationFrom,
       DISPATCH_ROTATION_TO: rotationTo,
@@ -81,10 +83,14 @@ function makeRepository() {
     cwd: directory,
     encoding: 'utf8',
   }));
-  const agentInfrastructureOnly = (base, candidate) => execFileSync(process.execPath, [selector, base, candidate, '--agent-infrastructure-only'], {
+  const agentInfrastructureOnly = (base, candidate) => Object.fromEntries(execFileSync(process.execPath, [selector, '--route', base, candidate], {
     cwd: directory,
     encoding: 'utf8',
-  }).trim();
+  }).trim().split('\n').map((line) => {
+    const split = line.indexOf('=');
+    const value = line.slice(split + 1);
+    return [line.slice(0, split), value === 'true' || value === 'false' ? value === 'true' : value];
+  })).agent_infrastructure_only ? 'true' : 'false';
   return { directory, commit, affected, agentInfrastructureOnly };
 }
 
@@ -208,7 +214,7 @@ test('documentation-only changes stay outside consumed runtime and evaluation in
       ['ref-arch/agent-manifest.json', ['agent'], 'the packaged identity manifest is consumed at runtime'],
       ['ref-arch/reviewed_cases.py', ['agent'], 'reviewed cases are consumed by evaluation'],
       ['ref-arch/deterministic_checks.py', ['agent'], 'the deterministic policy is consumed by evaluation'],
-      ['tests/phase18_strands_experiment_test.py', ['app', 'controller', 'agent'], 'tests remain offline component-build inputs'],
+      ['tests/phase18_strands_experiment_test.py', [], 'tests remain validation-only component inputs'],
     ]) {
       const candidate = repository.commit(path);
       assert.deepEqual(repository.affected(previous, candidate).sort(), expected.sort(), message);

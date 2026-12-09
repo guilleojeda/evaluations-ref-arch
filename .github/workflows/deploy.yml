@@ -88,147 +88,17 @@ jobs:
         id: select
         shell: bash
         env:
+          ROUTE_EVENT_NAME: ${{ github.event_name }}
+          ROUTE_REF: ${{ github.ref }}
+          ROUTE_SHA: ${{ github.sha }}
+          ROUTE_BEFORE: ${{ github.event.before }}
+          ROUTE_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          ROUTE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
           DISPATCH_COMPONENT: ${{ inputs.component }}
           DISPATCH_ROTATION_FROM: ${{ inputs.rotation_from_generation }}
           DISPATCH_ROTATION_TO: ${{ inputs.rotation_to_generation }}
         run: |
-          set -euo pipefail
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            component="$DISPATCH_COMPONENT"
-            rotation_from="${DISPATCH_ROTATION_FROM:-}"
-            rotation_to="${DISPATCH_ROTATION_TO:-}"
-            if [[ "$component" == reference-setup || "$component" == agent-infrastructure ]]; then
-              [[ "${{ github.ref }}" == "refs/heads/demo-deploy" ]] || {
-                if [[ "$component" == reference-setup ]]; then
-                  echo "reference-setup is only allowed on refs/heads/demo-deploy" >&2
-                else
-                  echo "agent-infrastructure is only allowed on refs/heads/demo-deploy" >&2
-                fi
-                exit 1
-              }
-              [[ -z "$rotation_from" && -z "$rotation_to" ]] || {
-                if [[ "$component" == reference-setup ]]; then
-                  echo "reference-setup cannot combine with credential rotation" >&2
-                else
-                  echo "agent-infrastructure cannot combine with credential rotation" >&2
-                fi
-                exit 1
-              }
-              echo 'components=["agent"]' >> "$GITHUB_OUTPUT"
-              echo 'check_components=[]' >> "$GITHUB_OUTPUT"
-              echo 'agent_components=["agent"]' >> "$GITHUB_OUTPUT"
-              echo 'deploy_components=["agent"]' >> "$GITHUB_OUTPUT"
-              if [[ "$component" == reference-setup ]]; then
-                echo 'agent_infrastructure_only=false' >> "$GITHUB_OUTPUT"
-                echo 'operation=reference-setup' >> "$GITHUB_OUTPUT"
-                echo 'reference_setup=true' >> "$GITHUB_OUTPUT"
-              else
-                echo 'agent_infrastructure_only=true' >> "$GITHUB_OUTPUT"
-                echo 'operation=normal' >> "$GITHUB_OUTPUT"
-                echo 'reference_setup=false' >> "$GITHUB_OUTPUT"
-              fi
-              echo 'qualification_required=false' >> "$GITHUB_OUTPUT"
-              echo 'reconcile_after_gate=false' >> "$GITHUB_OUTPUT"
-              echo 'rotation_from_generation=' >> "$GITHUB_OUTPUT"
-              echo 'rotation_to_generation=' >> "$GITHUB_OUTPUT"
-              echo 'presenter_changed=false' >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            case "$component" in app|controller|agent) ;; *) echo "Invalid component" >&2; exit 1 ;; esac
-            case "$rotation_from$rotation_to" in
-              '') ;;
-              *)
-                [[ "$component" == app ]] || { echo "Credential rotation is only valid for the app component" >&2; exit 1; }
-                [[ -n "$rotation_from" && -n "$rotation_to" ]] || {
-                  echo "Credential rotation requires both generation inputs" >&2
-                  exit 1
-                }
-                [[ "${#rotation_from}" -le 128 && "${#rotation_to}" -le 128 && "$rotation_from" =~ ^[A-Za-z0-9._-]+$ && "$rotation_to" =~ ^[A-Za-z0-9._-]+$ ]] || {
-                  echo "Credential generation inputs contain unsupported characters" >&2
-                  exit 1
-                }
-                [[ "$rotation_from" != "$rotation_to" ]] || {
-                  echo "Credential rotation generations must differ" >&2
-                  exit 1
-                }
-                ;;
-            esac
-            echo "components=$(node -p 'JSON.stringify([process.argv[1]])' "$component")" >> "$GITHUB_OUTPUT"
-            if [[ "$component" == agent ]]; then
-              echo 'deploy_components=[]' >> "$GITHUB_OUTPUT"
-              echo 'check_components=[]' >> "$GITHUB_OUTPUT"
-              echo 'agent_components=["agent"]' >> "$GITHUB_OUTPUT"
-              echo 'agent_infrastructure_only=false' >> "$GITHUB_OUTPUT"
-              echo 'qualification_required=true' >> "$GITHUB_OUTPUT"
-              echo 'reconcile_after_gate=true' >> "$GITHUB_OUTPUT"
-            else
-              echo "deploy_components=$(node -p 'JSON.stringify([process.argv[1]])' "$component")" >> "$GITHUB_OUTPUT"
-              echo "check_components=$(node -p 'JSON.stringify([process.argv[1]])' "$component")" >> "$GITHUB_OUTPUT"
-              echo 'agent_components=[]' >> "$GITHUB_OUTPUT"
-              echo 'agent_infrastructure_only=false' >> "$GITHUB_OUTPUT"
-              echo 'qualification_required=false' >> "$GITHUB_OUTPUT"
-              echo 'reconcile_after_gate=false' >> "$GITHUB_OUTPUT"
-            fi
-            echo 'operation=normal' >> "$GITHUB_OUTPUT"
-            echo 'reference_setup=false' >> "$GITHUB_OUTPUT"
-            case "$rotation_from$rotation_to" in
-              '') ;;
-              *)
-                echo "rotation_from_generation=$rotation_from" >> "$GITHUB_OUTPUT"
-                echo "rotation_to_generation=$rotation_to" >> "$GITHUB_OUTPUT"
-                ;;
-            esac
-            exit 0
-          fi
-          echo 'operation=normal' >> "$GITHUB_OUTPUT"
-          echo 'reference_setup=false' >> "$GITHUB_OUTPUT"
-          echo 'deploy_components=[]' >> "$GITHUB_OUTPUT"
-          echo 'check_components=[]' >> "$GITHUB_OUTPUT"
-          echo 'agent_components=[]' >> "$GITHUB_OUTPUT"
-          echo 'agent_infrastructure_only=false' >> "$GITHUB_OUTPUT"
-          echo 'qualification_required=false' >> "$GITHUB_OUTPUT"
-          echo 'reconcile_after_gate=false' >> "$GITHUB_OUTPUT"
-          echo 'rotation_from_generation=' >> "$GITHUB_OUTPUT"
-          echo 'rotation_to_generation=' >> "$GITHUB_OUTPUT"
-          echo 'presenter_changed=false' >> "$GITHUB_OUTPUT"
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            base_ref='${{ github.event.pull_request.base.sha }}'
-            candidate='${{ github.event.pull_request.head.sha }}'
-            base="$(git merge-base "$base_ref" "$candidate")"
-          else
-            base='${{ github.event.before }}'
-            candidate="$GITHUB_SHA"
-            if [[ "$base" == 0000000000000000000000000000000000000000 ]]; then
-              base="$(git rev-list --max-parents=0 "$candidate" | tail -n 1)"
-            fi
-          fi
-          components="$(node talk/scripts/affected-stacks.mjs "$base" "$candidate")"
-          presenter_changed=false
-          while IFS= read -r changed_path; do
-            case "$changed_path" in
-              talk/presenter.py|talk/hosted_aws.py|talk/hosted_prepare.py|talk/scripts/checkout-evidence.py|talk/scripts/download-case.py|talk/recovery/*|tests/portable_presenter_*test.py)
-                presenter_changed=true ;;
-            esac
-          done < <(git diff --name-only "$base" "$candidate")
-          echo "presenter_changed=$presenter_changed" >> "$GITHUB_OUTPUT"
-          echo "components=$components" >> "$GITHUB_OUTPUT"
-          check_components="$(node -p 'JSON.stringify(JSON.parse(process.argv[1]).filter((component) => component !== "agent"))' "$components")"
-          agent_components="$(node -p 'JSON.stringify(JSON.parse(process.argv[1]).filter((component) => component === "agent"))' "$components")"
-          echo "check_components=$check_components" >> "$GITHUB_OUTPUT"
-          echo "agent_components=$agent_components" >> "$GITHUB_OUTPUT"
-          agent_infrastructure_only="$(node talk/scripts/affected-stacks.mjs "$base" "$candidate" --agent-infrastructure-only)"
-          if [[ "$agent_infrastructure_only" == true && "$components" == *'"agent"'* ]]; then
-            deploy_components='["agent"]'
-            echo 'qualification_required=false' >> "$GITHUB_OUTPUT"
-            echo 'reconcile_after_gate=false' >> "$GITHUB_OUTPUT"
-          else
-            deploy_components="$(node -p 'JSON.stringify(JSON.parse(process.argv[1]).filter((component) => component !== "agent"))' "$components")"
-            qualification_required="$(node -p 'JSON.stringify(JSON.parse(process.argv[1]).includes("agent"))' "$components")"
-            echo "qualification_required=$qualification_required" >> "$GITHUB_OUTPUT"
-            echo "reconcile_after_gate=$qualification_required" >> "$GITHUB_OUTPUT"
-          fi
-          echo "deploy_components=$deploy_components" >> "$GITHUB_OUTPUT"
-          echo "agent_infrastructure_only=$agent_infrastructure_only" >> "$GITHUB_OUTPUT"
+          node talk/scripts/affected-stacks.mjs --route >> "$GITHUB_OUTPUT"
 
   check:
     name: Check ${{ matrix.component }}

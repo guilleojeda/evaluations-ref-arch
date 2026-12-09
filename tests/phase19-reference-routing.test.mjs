@@ -29,7 +29,7 @@ function workflowDispatch() {
 }
 
 function routeScript() {
-  const match = workflow.match(/      - name: Select changed components\n[\s\S]*?\n        run: \|\n([\s\S]*?)(?=^      - name:)/m);
+  const match = workflow.match(/      - name: Select changed components\n[\s\S]*?\n        run: \|\n(          node talk\/scripts\/affected-stacks\.mjs --route >> "\$GITHUB_OUTPUT"\n)/m);
   assert.ok(match, 'workflow must expose the route shell used by the dispatch tests');
   return match[1].replace(/^ {10}/gm, '');
 }
@@ -139,6 +139,9 @@ test('the route shell accepts only the fixed reference-setup operation on truste
       env: {
         ...process.env,
         GITHUB_OUTPUT: output,
+        ROUTE_EVENT_NAME: eventName,
+        ROUTE_REF: ref,
+        ROUTE_SHA: 'a'.repeat(40),
         DISPATCH_COMPONENT: component,
         DISPATCH_ROTATION_FROM: rotationFrom,
         DISPATCH_ROTATION_TO: rotationTo,
