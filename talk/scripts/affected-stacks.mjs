@@ -62,7 +62,9 @@ const componentScripts = new Map([
   ['talk/scripts/preserve-agent-model-seed.mjs', 'agent'],
   ['talk/scripts/verify-review-roster.jq', 'agent'],
   ['talk/scripts/verify-talk-publication.ts', 'agent'],
-  ['talk/scripts/faulty-reference.json', 'agent'],
+  // The descriptor is consumed by both the fixed-reference agent workflow and
+  // the controller IAM stack's exact active configuration grant.
+  ['talk/scripts/faulty-reference.json', ['agent', 'controller']],
   ['talk/scripts/seed-app-inventory.mjs', 'app'],
   ['talk/scripts/app-product.json', 'controller'],
   ['talk/scripts/check.mjs', 'all'],
@@ -88,6 +90,7 @@ for (const path of changed) {
   if (componentScripts.has(path)) {
     const component = componentScripts.get(path);
     if (component === 'all') addAll();
+    else if (Array.isArray(component)) component.forEach((name) => components.add(name));
     else components.add(component);
     continue;
   }

@@ -13,6 +13,7 @@ const agentTemplatePath = new URL('../.artifacts/agent/cdk/IncidentTriageDemoAge
 const controllerTemplatePath = new URL('../.artifacts/controller/cdk/IncidentTriageDemoController.template.json', import.meta.url);
 const cfnExecutionPath = new URL('../talk/infrastructure/bootstrap/phase0-cfn-execution-policy.yaml', import.meta.url);
 const githubIamPath = new URL('../talk/infrastructure/bootstrap/github-iam.yaml', import.meta.url);
+const referenceDescriptor = JSON.parse(readFileSync(new URL('../talk/scripts/faulty-reference.json', import.meta.url)));
 
 // Reuse the YAML parser shipped with the repository's pinned aws-cdk-lib.
 const require = createRequire(import.meta.url);
@@ -27,12 +28,22 @@ const faultyArtifactDigest = '7febe979fa1365360983d886f9d1dc78b55d9bde91a6fe7357
 const currentFaultyArtifactDigest = '89df126e9bf07a4b19bbd77b6f786e9932fd3d126772bc3f860262766358c5c8';
 const oldRepairedArtifactDigest = '1f8e45fedee78cc9cc60c8b777c2b3ef51eee53ac00909a3bbf499c78de28cf7';
 const newRepairedArtifactDigest = 'f263f9ca70549c399cfc786963de693899bf4f8881e7904d3c704df72fb38fe8';
+const assetBucket = `cdk-evaltalk-assets-${account}-${region}`;
 const configurationResource = (digest) =>
   `arn:aws:s3:::incident-triage-demo-evidence-${account}-${region}/agent-evaluation/phase20/${digest}/runtime-configuration.json`;
 const faultyConfigurationResource =
-  `arn:aws:s3:::cdk-evaltalk-assets-${account}-${region}/agent-reference/${faultyArtifactDigest}.json`;
+  `arn:aws:s3:::${assetBucket}/agent-reference/${faultyArtifactDigest}.json`;
 const currentFaultyConfigurationResource =
-  `arn:aws:s3:::cdk-evaltalk-assets-${account}-${region}/agent-reference/${currentFaultyArtifactDigest}.json`;
+  `arn:aws:s3:::${assetBucket}/agent-reference/${currentFaultyArtifactDigest}.json`;
+const activeFaultyConfigurationResource =
+  `arn:aws:s3:::${referenceDescriptor.configuration.bucket}/${referenceDescriptor.configuration.key}`;
+assert.equal(referenceDescriptor.configuration.bucket, assetBucket,
+  'the active descriptor configuration must stay in the bootstrap asset bucket');
+assert.match(referenceDescriptor.configuration.key, /^agent-reference\/[0-9a-f]{64}\.json$/,
+  'the active descriptor configuration must be one exact reference JSON object');
+const historicalFaultyConfigurationResources = [faultyConfigurationResource, currentFaultyConfigurationResource,
+  `arn:aws:s3:::${assetBucket}/agent-reference/8128392c1e4909fcbceb1f2cee39906c97c86c105b8142c9f7d0a191786a1372.json`];
+const faultyConfigurationResources = [...new Set([...historicalFaultyConfigurationResources, activeFaultyConfigurationResource])];
 
 // This is a deliberately bounded policy probe, not a replacement for IAM's
 // evaluator. It models only the exact actions, ARNs, and DynamoDB leading keys
@@ -358,8 +369,7 @@ test('HTTP effective permissions read both publication/native bindings, avoid se
   }
 
   const configurationObjects = [
-    faultyConfigurationResource,
-    currentFaultyConfigurationResource,
+    ...faultyConfigurationResources,
     configurationResource(oldRepairedArtifactDigest),
     configurationResource(newRepairedArtifactDigest),
   ];
@@ -398,8 +408,7 @@ test('repaired configuration reads allow old, current, and future package digest
     configurationResource(newRepairedArtifactDigest).replace('/runtime-configuration.json', '/runtime.zip'),
     configurationResource(newRepairedArtifactDigest).replace('/runtime-configuration.json', '/qualification.json'),
     configurationResource(newRepairedArtifactDigest).replace('/runtime-configuration.json', '/reports/runtime-configuration.json'),
-    faultyConfigurationResource.replace(`/${faultyArtifactDigest}.json`, `/${newRepairedArtifactDigest}.zip`),
-    currentFaultyConfigurationResource.replace(`/${currentFaultyArtifactDigest}.json`, `/${currentFaultyArtifactDigest}.zip`),
+    ...faultyConfigurationResources.map((resource) => resource.replace(/\.json$/, '.zip')),
     `arn:aws:s3:::incident-triage-demo-evidence-${account}-${region}/agent-evaluation/other/${newRepairedArtifactDigest}/runtime-configuration.json`,
   ];
 
@@ -417,7 +426,7 @@ test('repaired configuration reads allow old, current, and future package digest
     assert.equal(repairedPatterns.some((resource) => resource.includes(oldRepairedArtifactDigest)), false,
       `${owner} must not retain the old repaired digest as a fixed policy resource`);
 
-    for (const resource of [faultyConfigurationResource, ...allowedConfigurationObjects]) {
+    for (const resource of [...faultyConfigurationResources, ...allowedConfigurationObjects]) {
       for (const action of ['s3:GetObject', 's3:GetObjectVersion']) {
         assert.equal(effectiveAllows(statements, boundary, controller, action, resource), true,
           `${owner} must allow ${action} for the approved configuration object ${resource}`);
@@ -429,7 +438,7 @@ test('repaired configuration reads allow old, current, and future package digest
           `${owner} must deny ${action} for the out-of-scope configuration object ${resource}`);
       }
     }
-    for (const resource of [configurationResource(newRepairedArtifactDigest), faultyConfigurationResource, currentFaultyConfigurationResource]) {
+    for (const resource of [configurationResource(newRepairedArtifactDigest), ...faultyConfigurationResources]) {
       for (const action of ['s3:PutObject', 's3:DeleteObject', 's3:ListBucket']) {
         const target = action === 's3:ListBucket'
           ? resource.split('/agent-')[0]
@@ -490,7 +499,7 @@ test('action worker owns selection writes while retaining ordinary controller st
         `worker must retain ${action} for current application configuration`);
     }
   }
-  const faultyConfigurations = [faultyConfigurationResource, currentFaultyConfigurationResource];
+  const faultyConfigurations = faultyConfigurationResources;
   const repairedConfiguration = configurationResource(newRepairedArtifactDigest);
   for (const resource of [...faultyConfigurations, repairedConfiguration]) {
     for (const action of ['s3:GetObject', 's3:GetObjectVersion']) {
