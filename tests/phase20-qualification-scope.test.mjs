@@ -3,38 +3,33 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-const workflow = readFileSync(new URL('../.github/workflows/deploy.yml', import.meta.url), 'utf8');
 const faultyReference = JSON.parse(readFileSync(new URL('../talk/scripts/faulty-reference.json', import.meta.url), 'utf8'));
 
-function scopeValidationScript() {
-  const match = workflow.match(/^          resource_scope_json=.*?\n(?=          # The evaluation role)/ms);
-  assert.ok(match, 'workflow must expose the Runtime resource-scope validation block');
-  const script = match[0].replace(/^ {10}/gm, '');
-  assert.match(script, /uv run --offline --project ref-arch --locked python -c/);
-  return script;
-}
-
 function runScopeValidation(scope) {
-  const runtimeResource = {
-    Properties: {
-      EnvironmentVariables: {
-        AGENT_RESOURCE_SCOPE_JSON: JSON.stringify(scope),
-      },
-    },
-  };
-  const script = [
-    'set -euo pipefail',
-    'runtime_resource="$RUNTIME_RESOURCE"',
-    scopeValidationScript(),
-  ].join('\n');
-  return spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
-    cwd: new URL('..', import.meta.url),
+  const script = `
+import json
+import os
+from prepare_qualification import _build_runtime_configuration
+
+scope = json.loads(os.environ["SCOPE"])
+template = {"Resources": {"Runtime": {"Type": "AWS::BedrockAgentCore::Runtime", "Properties": {
+    "AgentRuntimeName": "IncidentTriageDemoAgent",
+    "EnvironmentVariables": {"AGENT_RUNTIME_NAME": "IncidentTriageDemoAgent", "AGENT_RESOURCE_SCOPE_JSON": json.dumps(scope)},
+}}}}
+reference = {"runtimeConfiguration": {
+    "agentRuntimeArtifact": {"codeConfiguration": {"code": {"s3": {}}}},
+    "environmentVariables": {},
+}}
+_build_runtime_configuration(reference=reference, template=template, bucket="bucket", artifact_key="key", artifact_version="", source_revision="a" * 40, artifact_sha="b" * 64, alarm_arn="arn:alarm")
+`;
+  return spawnSync('uv', ['run', '--offline', '--project', 'ref-arch', '--locked', 'python', '-c', script], {
+    cwd: new URL('..', import.meta.url).pathname,
     encoding: 'utf8',
-    env: { ...process.env, RUNTIME_RESOURCE: JSON.stringify(runtimeResource) },
+    env: { ...process.env, PYTHONPATH: 'talk/scripts:ref-arch', SCOPE: JSON.stringify(scope) },
   });
 }
 
-test('the qualification workflow validates valid and malformed Runtime scopes with locked ref-arch', () => {
+test('the qualification command validates valid and malformed Runtime scopes with locked ref-arch', () => {
   const validScope = JSON.parse(faultyReference.runtimeConfiguration.environmentVariables.AGENT_RESOURCE_SCOPE_JSON);
   const valid = runScopeValidation(validScope);
   assert.equal(valid.status, 0, valid.stderr);

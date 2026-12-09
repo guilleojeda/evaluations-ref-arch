@@ -416,6 +416,46 @@ class QualificationManifestTests(unittest.TestCase):
         )
         self.assertEqual("agent-evaluation/phase20/acme/42/3/" + "c" * 64, prefix)
 
+    def test_safe_handoff_renders_phase20_summary_without_private_reason(self):
+        receipt_path, receipt = self._build(rejected=True)
+        bucket = "private-evidence"
+        prefix = f"agent-evaluation/phase20/{receipt['artifact']['sha256']}/acme/42/1/{receipt['reviewManifestSha256']}"
+        receipt["privateReview"]["s3"] = {
+            "bucket": bucket,
+            "prefix": prefix,
+            "qualificationKey": f"{prefix}/qualification.json",
+            "consoleUrl": self.qualify._console_url(bucket, prefix, "us-east-1"),
+        }
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+        summary = self.root / "summary.md"
+        output = self.root / "github-output"
+        result = self.qualify._qualification_handoff(
+            receipt_path,
+            artifact_sha256=receipt["artifact"]["sha256"],
+            expected_bucket=bucket,
+            summary_output=summary,
+            github_output=output,
+        )
+        rendered = summary.read_text(encoding="utf-8")
+        self.assertIn("### Phase 20 qualification summary", rendered)
+        self.assertIn("Required deterministic criterion failed: action", rendered)
+        self.assertNotIn("phase20.synthetic.case", rendered)
+        self.assertNotIn("deterministic check failed", rendered)
+        self.assertEqual(receipt["reviewManifestSha256"], result["reviewManifestSha256"])
+        self.assertIn(f"qualification_sha256={self.qualify.sha256_bytes(receipt_path.read_bytes())}", output.read_text())
+
+    def test_safe_handoff_rejects_untrusted_private_prefix(self):
+        receipt_path, receipt = self._build()
+        receipt["privateReview"]["s3"] = {"bucket": "private-evidence", "prefix": "outside", "qualificationKey": "outside/qualification.json", "consoleUrl": "https://example.invalid"}
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.qualify._qualification_handoff(
+                receipt_path,
+                artifact_sha256=receipt["artifact"]["sha256"],
+                expected_bucket="private-evidence",
+                summary_output=self.root / "summary.md",
+            )
+
     def test_full_qualification_and_protected_verify_cli(self):
         config_path = self.root / "runtime-config.json"
         config_path.write_text(json.dumps(self.configuration), encoding="utf-8")

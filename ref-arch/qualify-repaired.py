@@ -28,6 +28,7 @@ import re
 import shutil
 import stat
 import sys
+import tarfile
 from typing import Any
 import zipfile
 
@@ -735,7 +736,7 @@ def _upload_private_object(*, bucket: str, key: str, body: bytes, region: str, c
     _put_verified_object(client, bucket, key, body, content_type)
 
 
-def _put_verified_object(client, bucket: str, key: str, body: bytes, content_type: str) -> None:
+def _put_verified_object(client, bucket: str, key: str, body: bytes, content_type: str) -> str:
     """Create immutable evidence, or verify the bytes a previous attempt retained."""
     from botocore.exceptions import ClientError
 
@@ -751,6 +752,8 @@ def _put_verified_object(client, bucket: str, key: str, body: bytes, content_typ
     existing = client.get_object(Bucket=bucket, Key=key)
     if sha256_bytes(existing["Body"].read()) != digest:
         raise RuntimeError(f"private S3 object content readback differs: {key}")
+    version = existing.get("VersionId")
+    return str(version) if isinstance(version, str) and version.lower() not in {"", "none", "null"} else ""
 
 
 def _finalize_private_review(
@@ -1430,9 +1433,185 @@ def verify_private_clearance(
     return clearance
 
 
+def _qualification_handoff(
+    qualification_path: str | Path,
+    *,
+    artifact_sha256: str,
+    expected_bucket: str,
+    summary_output: str | Path,
+    github_output: str | Path | None = None,
+    region: str = DEFAULT_REGION,
+) -> dict[str, Any]:
+    """Validate the safe cross-job handoff and render its public summary.
+
+    The receipt and review tree stay private.  Only content-addressed
+    identities, an allowlisted status/verdict, and a generic failed criterion
+    are written to the Actions summary and job outputs.
+    """
+
+    qualification = _read_json(Path(qualification_path), "qualification receipt")
+    if not isinstance(qualification, Mapping):
+        raise ValueError("qualification receipt is malformed")
+    if not SHA256_RE.fullmatch(artifact_sha256):
+        raise ValueError("artifact digest is malformed")
+    artifact = qualification.get("artifact")
+    if not isinstance(artifact, Mapping) or artifact.get("sha256") != artifact_sha256:
+        raise ValueError("qualification artifact differs from the checked ZIP")
+    receipt_sha256 = sha256_bytes(_read_file(Path(qualification_path), "qualification receipt"))
+    manifest = qualification.get("reviewManifestSha256")
+    if not isinstance(manifest, str) or not SHA256_RE.fullmatch(manifest):
+        raise ValueError("qualification review manifest is missing or malformed")
+    private = qualification.get("privateReview")
+    remote = private.get("s3") if isinstance(private, Mapping) else None
+    if not isinstance(remote, Mapping):
+        raise ValueError("qualification private review handoff is missing")
+    if remote.get("bucket") != expected_bucket:
+        raise ValueError("qualification private review is outside the fixed evidence bucket")
+    prefix = remote.get("prefix")
+    key = remote.get("qualificationKey")
+    if not isinstance(prefix, str) or not re.fullmatch(
+        rf"agent-evaluation/phase20/{re.escape(artifact_sha256)}/[A-Za-z0-9._-]{{1,120}}/[0-9]+/[0-9]+/{manifest}", prefix
+    ):
+        raise ValueError("qualification private review prefix is outside the fixed run/manifest scope")
+    if key != f"{prefix}/qualification.json":
+        raise ValueError("qualification handoff key does not match its private review prefix")
+    console_url = remote.get("consoleUrl")
+    expected_console = _console_url(expected_bucket, prefix, region)
+    if console_url != expected_console:
+        raise ValueError("qualification private review console URL is not derived from its private prefix")
+    status = qualification.get("status")
+    safe_status = status if status in {"review_required", "rejected", "incomplete", "eligible"} else "unknown"
+    verdict = qualification.get("verdict")
+    safe_verdict = verdict if verdict in {"reject", "incomplete", "review_required", "pass"} else "unavailable"
+    safe_reason = "Machine qualification did not produce an eligible review handoff."
+    reason = qualification.get("reason")
+    if isinstance(reason, str):
+        match = re.search(r"deterministic check (?:failed|is incomplete):\s*([a-z_]+)$", reason)
+        if match and match.group(1) in {
+            "report_structure", "assessment", "action", "target", "target_value",
+            "source_scope", "as_of_time", "operator_boundary",
+        }:
+            verb = "failed" if "failed" in match.group(0) else "is incomplete"
+            safe_reason = f"Required deterministic criterion {verb}: {match.group(1)}"
+    lines = [
+        "### Phase 20 qualification summary",
+        "",
+        "- Status: " + str(safe_status),
+        "- Machine verdict: " + str(safe_verdict),
+        f"- Artifact SHA-256: {artifact_sha256}",
+        f"- Qualification receipt SHA-256: {receipt_sha256}",
+        f"- Review manifest SHA-256: {manifest}",
+        f"- Private evidence (authenticated AWS Console): {console_url}",
+    ]
+    if status != "review_required":
+        lines.append(f"- Safe failed criterion: {safe_reason}")
+    destination = Path(summary_output)
+    _write_private(destination, ("\n".join(lines) + "\n").encode("utf-8"))
+    if github_output is not None:
+        output = Path(github_output)
+        _write_private(output, b"") if not output.exists() else None
+        with output.open("a", encoding="utf-8") as stream:
+            stream.write(f"qualification_sha256={receipt_sha256}\n")
+            stream.write(f"review_manifest_sha256={manifest}\n")
+            stream.write(f"qualification_key={key}\n")
+    return {
+        "status": safe_status,
+        "verdict": safe_verdict,
+        "qualificationSha256": receipt_sha256,
+        "reviewManifestSha256": manifest,
+        "qualificationKey": key,
+        "summaryPath": str(destination),
+    }
+
+
+def _put_private_diagnostic(client: Any, bucket: str, key: str, body: bytes, content_type: str) -> str:
+    digest = sha256_bytes(body)
+    try:
+        client.put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=body,
+            IfNoneMatch="*",
+            ServerSideEncryption="AES256",
+            Metadata={"sha256": digest},
+            ContentType=content_type,
+        )
+    except Exception as error:
+        try:
+            from botocore.exceptions import ClientError
+
+            if not isinstance(error, ClientError) or str(error.response.get("Error", {}).get("Code")) not in {"412", "PreconditionFailed", "ConditionalRequestConflict"}:
+                raise
+        except ImportError:
+            raise error
+    readback = client.get_object(Bucket=bucket, Key=key)
+    body_reader = readback.get("Body")
+    if body_reader is None or not hasattr(body_reader, "read") or sha256_bytes(body_reader.read()) != digest:
+        raise RuntimeError(f"private diagnostic readback differs: {key}")
+    return digest
+
+
+def preserve_private_diagnostics(
+    *,
+    qualification_root: str | Path,
+    bucket: str,
+    prefix: str,
+    run_id: str,
+    run_attempt: str,
+    region: str = DEFAULT_REGION,
+) -> list[dict[str, str]]:
+    """Retain private stderr/summary and, on crash, the native experiment."""
+
+    if not SHA256_RE.fullmatch(prefix.rsplit("/", 1)[-1]) or not run_id.isdigit() or not run_attempt.isdigit():
+        raise ValueError("diagnostic destination is not scoped to the checked artifact and run attempt")
+    root = Path(qualification_root).resolve()
+    client = __import__("boto3").Session(region_name=region).client("s3")
+    destination = f"{prefix.strip('/')}/diagnostics/{run_id}/{run_attempt}"
+    retained: list[dict[str, str]] = []
+    for name in ("qualification.stderr.log", "summary.json"):
+        path = root / name
+        if not path.is_file() or path.is_symlink() or not path.stat().st_size:
+            continue
+        body = _read_file(path, f"private diagnostic {name}")
+        digest = _put_private_diagnostic(client, bucket, f"{destination}/{name}", body, "text/plain")
+        retained.append({"name": name, "sha256": digest})
+    receipt = root / "repaired-qualification.json"
+    experiment_root = root / "experiments"
+    if not receipt.exists() and experiment_root.is_dir() and not experiment_root.is_symlink():
+        for path in experiment_root.rglob("*"):
+            if path.is_symlink():
+                raise ValueError("native experiment contains an unsafe symlink")
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            def normalize(member: tarfile.TarInfo) -> tarfile.TarInfo:
+                member.uid = 0
+                member.gid = 0
+                member.uname = ""
+                member.gname = ""
+                member.mtime = 0
+                return member
+
+            for path in sorted(experiment_root.rglob("*")):
+                tar.add(
+                    path,
+                    arcname=Path("experiments") / path.relative_to(experiment_root),
+                    recursive=False,
+                    filter=normalize,
+                )
+        body = archive.getvalue()
+        digest = _put_private_diagnostic(client, bucket, f"{destination}/native-experiment.tar.gz", body, "application/gzip")
+        retained.append({"name": "native-experiment.tar.gz", "sha256": digest})
+    return retained
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", nargs="?", choices=("qualify", "fetch-private", "verify-private", "verify-manifest"), default="qualify")
+    parser.add_argument(
+        "command",
+        nargs="?",
+        choices=("qualify", "fetch-private", "verify-private", "verify-manifest", "handoff", "preserve-diagnostics"),
+        default="qualify",
+    )
     parser.add_argument("--runtime-zip", type=Path)
     parser.add_argument("--suite", type=Path)
     parser.add_argument("--evaluator", type=Path)
@@ -1455,6 +1634,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--expected-manifest")
     parser.add_argument("--current-head")
     parser.add_argument("--clearance-output", type=Path)
+    parser.add_argument("--artifact-sha256")
+    parser.add_argument("--expected-bucket")
+    parser.add_argument("--summary-output", type=Path)
+    parser.add_argument("--github-output", type=Path)
+    parser.add_argument("--diagnostic-root", type=Path)
+    parser.add_argument("--run-id")
+    parser.add_argument("--run-attempt")
     return parser
 
 
@@ -1495,6 +1681,32 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "manifestSha256": clearance["manifestSha256"],
                 "clearancePath": str(args.clearance_output.resolve()),
             }, sort_keys=True))
+            return 0
+        if args.command == "handoff":
+            if args.qualification is None or not args.artifact_sha256 or not args.expected_bucket or args.summary_output is None:
+                raise ValueError("handoff requires --qualification, --artifact-sha256, --expected-bucket, and --summary-output")
+            result = _qualification_handoff(
+                args.qualification,
+                artifact_sha256=args.artifact_sha256,
+                expected_bucket=args.expected_bucket,
+                summary_output=args.summary_output,
+                github_output=args.github_output,
+                region=args.region,
+            )
+            print(json.dumps(result, sort_keys=True))
+            return 0
+        if args.command == "preserve-diagnostics":
+            if args.diagnostic_root is None or not args.bucket or not args.prefix or not args.run_id or not args.run_attempt:
+                raise ValueError("preserve-diagnostics requires diagnostic root, bucket, prefix, run ID and run attempt")
+            retained = preserve_private_diagnostics(
+                qualification_root=args.diagnostic_root,
+                bucket=args.bucket,
+                prefix=args.prefix,
+                run_id=args.run_id,
+                run_attempt=args.run_attempt,
+                region=args.region,
+            )
+            print(json.dumps({"status": "preserved", "diagnostics": retained}, sort_keys=True))
             return 0
         if args.runtime_zip is None or args.suite is None or args.evaluator is None or args.output_root is None:
             raise ValueError("qualify requires --runtime-zip, --suite, --evaluator, and --output-root")

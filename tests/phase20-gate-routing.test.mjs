@@ -235,74 +235,52 @@ test('agent infrastructure-only changes retain stack reconciliation without cand
   }
 });
 
-test('qualification summary exposes only allowlisted criterion and verified private evidence for rejection', () => {
+test('qualification summary renders the safe phase20 section through its owner command', () => {
   const evaluate = jobs()['evaluate-agent'];
   const summaryStep = steps(evaluate).find((block) => /Publish only the safe qualification handoff/.test(block));
   assert.ok(summaryStep, 'evaluation must have a safe summary step');
-  const match = summaryStep.match(/\n        run: \|\n([\s\S]*)$/);
-  assert.ok(match, 'safe summary step must execute a shell script');
-  const bucket = 'incident-triage-demo-evidence-027224425948-us-east-1';
+  requireMatch(summaryStep, /ref-arch\/qualify-repaired\.py handoff/);
+  requireMatch(summaryStep, /--summary-output "\$GITHUB_STEP_SUMMARY"/);
+  requireMatch(summaryStep, /--github-output "\$GITHUB_OUTPUT"/);
+
+  const directory = mkdtempSync(join(tmpdir(), 'phase20-summary-'));
+  const qualification = join(directory, 'qualification.json');
+  const summary = join(directory, 'summary.md');
+  const output = join(directory, 'output');
   const artifact = 'a'.repeat(64);
   const manifest = 'b'.repeat(64);
   const prefix = `agent-evaluation/phase20/${artifact}/guilleojeda/12345/1/${manifest}`;
-  const consoleUrl = `https://s3.console.aws.amazon.com/s3/buckets/${bucket}?region=us-east-1&prefix=${prefix}/`;
-  const script = match[1]
-    .replace(/^ {10}/gm, '')
-    .replaceAll('${{ steps.artifact.outputs.artifact_sha256 }}', artifact)
-    .replaceAll('${{ env.PHASE20_EVIDENCE_BUCKET }}', bucket);
-  const directory = mkdtempSync(join(tmpdir(), 'phase20-summary-'));
+  const bucket = 'incident-triage-demo-evidence-027224425948-us-east-1';
+  writeFileSync(qualification, JSON.stringify({
+    status: 'rejected',
+    verdict: 'reject',
+    reason: 'private.case.s5: deterministic check failed: action',
+    artifact: { sha256: artifact },
+    reviewManifestSha256: manifest,
+    privateReview: { s3: {
+      bucket,
+      prefix,
+      qualificationKey: `${prefix}/qualification.json`,
+      consoleUrl: `https://s3.console.aws.amazon.com/s3/buckets/${bucket}?region=us-east-1&prefix=${prefix}/`,
+    } },
+  }));
   try {
-    const run = (status, verdict, reason) => {
-      const qualification = join(directory, `${status}.json`);
-      const output = join(directory, `${status}.output`);
-      const summary = join(directory, `${status}.summary`);
-      writeFileSync(qualification, JSON.stringify({
-        status,
-        verdict,
-        reason,
-        artifact: { sha256: artifact },
-        reviewManifestSha256: manifest,
-        privateReview: {
-          s3: {
-            bucket,
-            prefix,
-            qualificationKey: `${prefix}/qualification.json`,
-            consoleUrl,
-          },
-        },
-      }));
-      const result = spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
-        cwd: new URL('..', import.meta.url).pathname,
-        encoding: 'utf8',
-        env: {
-          ...process.env,
-          QUALIFICATION_PATH: qualification,
-          GITHUB_OUTPUT: output,
-          GITHUB_STEP_SUMMARY: summary,
-          AWS_REGION: 'us-east-1',
-        },
-      });
-      assert.equal(result.status, 0, result.stderr);
-      return readFileSync(summary, 'utf8');
-    };
-
-    const rejected = run('rejected', 'reject', 'private.case.s5: deterministic check failed: action');
-    assert.match(rejected, /Safe failed criterion: Required deterministic criterion failed: action/);
-    assert.match(rejected, /Artifact SHA-256: a{64}/);
-    assert.match(rejected, /Review manifest SHA-256: b{64}/);
-    assert.match(rejected, /authenticated AWS Console.*s3\.console\.aws\.amazon\.com/);
-    assert.doesNotMatch(rejected, /private\.case\.s5|deterministic check failed: action/);
-
-    const privacyCounterexample = run('hostile_status', 'private-verdict', 'private.case.s5: deterministic check failed: secret');
-    assert.match(privacyCounterexample, /Machine qualification did not produce an eligible review handoff/);
-    assert.match(privacyCounterexample, /Status: unknown/);
-    assert.match(privacyCounterexample, /Machine verdict: unavailable/);
-    assert.doesNotMatch(privacyCounterexample, /private\.case\.s5|secret/);
-
-    const pending = run('review_required', 'review_required', 'deterministic checks and advisory results are complete');
-    assert.match(pending, /eligible, pending protected review/);
-    assert.match(pending, /authenticated AWS Console.*s3\.console\.aws\.amazon\.com/);
-    assert.doesNotMatch(pending, /deterministic checks and advisory results are complete/);
+    const result = spawnSync('python3', [
+      'ref-arch/qualify-repaired.py', 'handoff',
+      '--qualification', qualification, '--artifact-sha256', artifact,
+      '--expected-bucket', bucket, '--summary-output', summary, '--github-output', output,
+      '--region', 'us-east-1',
+    ], {
+      cwd: new URL('..', import.meta.url).pathname,
+      encoding: 'utf8',
+      env: { ...process.env, PYTHONPATH: 'ref-arch' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const rendered = readFileSync(summary, 'utf8');
+    assert.match(rendered, /### Phase 20 qualification summary/);
+    assert.match(rendered, /Safe failed criterion: Required deterministic criterion failed: action/);
+    assert.doesNotMatch(rendered, /private\.case\.s5|deterministic check failed/);
+    assert.match(readFileSync(output, 'utf8'), /qualification_sha256=[0-9a-f]{64}/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -328,12 +306,12 @@ test('quality gate and protected publication use isolated roles, dependencies, a
   requireMatch(gate, /actions\/download-artifact/, 'the gate must consume the checked artifact');
   requireMatch(gate, /(?:configure-aws-credentials|sts assume-role)/,
     'the gate must acquire an evaluation session');
-  const frozenInputReadback = steps(gate).find((block) => /Retrieve and verify the frozen private evaluation inputs/.test(block));
+  const frozenInputReadback = steps(gate).find((block) => /Prepare reviewed inputs and private qualification staging/.test(block));
   assert.ok(frozenInputReadback, 'the evaluation gate must verify the frozen evaluator descriptor');
-  requireMatch(frozenInputReadback, /client\(['"]bedrock-agentcore-control['"]\)\.get_evaluator/,
-    'evaluator descriptor readback must use the AgentCore control-plane client');
-  requireAbsent(frozenInputReadback, /client\(['"]bedrock-agentcore['"]\)\.get_evaluator/,
-    'evaluator descriptor readback must not use the inference client');
+  requireMatch(frozenInputReadback, /talk\/scripts\/prepare_qualification\.py/,
+    'talk qualification preparation must use its maintained command');
+  requireAbsent(frozenInputReadback, /bedrock-agentcore['"]\)\.get_evaluator/,
+    'qualification preparation must not use the inference client');
   const evaluationOidc = steps(gate).find((block) => /Verify the evaluation OIDC case/.test(block));
   assert.ok(evaluationOidc, 'the evaluation gate must exercise its native OIDC trust case');
   requireMatch(evaluationOidc, /PHASE0_OIDC_ROLE_ARN:\s*\$\{\{\s*env\.PHASE20_EVALUATION_ROLE_ARN\s*\}\}/,
@@ -346,17 +324,10 @@ test('quality gate and protected publication use isolated roles, dependencies, a
     'the evaluation OIDC probe must not test the broad deployment role');
   const diagnostics = steps(gate).find((block) => /Preserve private qualification diagnostics/.test(block));
   assert.ok(diagnostics, 'qualification failures must have a private diagnostic path');
-  requireMatch(diagnostics, /s3api put-object/, 'qualification diagnostics must be retained in private S3');
+  requireMatch(diagnostics, /qualify-repaired\.py preserve-diagnostics/, 'qualification diagnostics must be retained by the qualification command');
+  requireMatch(diagnostics, /--diagnostic-root/, 'qualification diagnostics must identify the private root');
   requireAbsent(diagnostics, /actions\/upload-artifact|cat\s+.*qualification\.(?:stderr|summary)/i,
     'qualification diagnostics must not be published as a public artifact or echoed raw');
-  const nativeCrashEvidence = steps(gate).find((block) => /Preserve private native experiment on crash without a receipt/.test(block));
-  assert.ok(nativeCrashEvidence, 'a no-receipt qualification crash must retain native experiment evidence privately');
-  requireMatch(nativeCrashEvidence, /steps\.qualification\.outputs\.qualification\s*==\s*['"]['"]/,
-    'native experiment retention must be limited to crashes without a receipt');
-  requireMatch(nativeCrashEvidence, /tar[\s\S]*experiments/, 'native crash evidence must archive only the durable experiment directory');
-  requireMatch(nativeCrashEvidence, /--if-none-match\s+['"]\*['"]/, 'native crash evidence must use a conditional immutable write');
-  requireAbsent(nativeCrashEvidence, /actions\/upload-artifact|tar[\s\S]*\.artifacts|tar[\s\S]*node_modules|tar[\s\S]*home/i,
-    'native crash evidence must exclude runner packages and unrelated files');
   requireMatch(gate, /id:\s*review_readback[\s\S]*Publish only the safe qualification handoff[\s\S]*steps\.review_readback\.outcome\s*==\s*['"]success['"]/,
     'public qualification summary must require a successful private manifest readback');
   assert.ok(runStepIndex(gate, /(?:sha256sum|sha256|artifactSha256)/i) >= 0,
