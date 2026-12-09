@@ -18,29 +18,29 @@ Prepare the session with [READY.md](READY.md). Keep the signed-in store tab open
 ## Author the matching case
 
 In [AgentCore Observability](https://us-east-1.console.aws.amazon.com/bedrock-agentcore/observability?region=us-east-1&tab=traces),
-open the trace for the completed opening investigation. Use **Add to dataset**
-and create a **Fixed** dataset containing that one trace. Leave the suggested
-expected-output boxes unchecked. Edit the draft example and add both reviewed
-fields:
-
-- In the turn, set `expected_response` to `Recommend restoring Inventory access.`
-- In `metadata`, set `expected_recommendation` as shown below.
+open the trace for the completed opening investigation. Choose **Add to dataset**,
+create a new **Fixed** dataset with a unique name for this performance, and
+leave the suggested expected-output boxes unchecked. Keep the name you entered
+and copy the investigation's trace ID.
+Switch to your editor. Ask which action the agent should have recommended.
+Save the audience's requirement in `$session/review.json`:
 
 ```json
-{"action":"Restore inventory access","target":"inventory"}
+{
+  "expected_response": "Recommend restoring Inventory access.",
+  "expected_recommendation": {"action": "Restore inventory access", "target": "inventory"}
+}
 ```
 
-Save and create a version. Copy its dataset ID and the trace ID from the open
-investigation. The command below uses published version `1`; substitute the
-actual published version number if the UI assigned another one. Run it from
-the checkout with `$session` still set:
+Run this from the checkout. It applies those two fields to the selected
+trace's draft, publishes version 1, and downloads that version for scoring.
+If the command is interrupted, rerun it with the same IDs and review file.
 
 ```sh
-DATASET_ID='published-dataset-id'
-DATASET_VERSION='1'  # Enter the numbered version you published.
+DATASET_NAME='name-you-entered-in-the-console'
 TRACE_ID='opening-investigation-trace-id'
 uv run --project ref-arch --locked python talk/scripts/download-case.py \
-  --dataset "$DATASET_ID" --version "$DATASET_VERSION" --trace "$TRACE_ID" \
+  --dataset-name "$DATASET_NAME" --trace "$TRACE_ID" --review "$session/review.json" \
   --output "$session/denial-case.json"
 ```
 
