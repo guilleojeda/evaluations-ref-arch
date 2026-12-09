@@ -381,8 +381,16 @@ test('quality gate and protected publication use isolated roles, dependencies, a
   const digestPosition = runStepIndex(publication, /(?:sha256sum|sha256|artifactSha256)/i);
   const privateReadPosition = stepIndex(publication, /PHASE20_EVALUATION_ROLE_ARN/);
   const publisherCredentialPosition = stepIndex(publication, /role-to-assume:\s*\$\{\{\s*env\.PHASE20_PUBLISHER_ROLE_ARN/);
-  requireMatch(publication, /ref-arch\/qualify-repaired\.py verify-private/,
-    'publication must run the full private review verifier');
+  const clearancePosition = stepIndex(publication, /Clear the private qualification before publisher credentials/);
+  const approvalPosition = stepIndex(publication, /Verify protected approval and current head before publisher credentials/);
+  requireMatch(publication, /ref-arch\/protected_clearance\.py/,
+    'publication must run the purpose-built private clearance owner');
+  requireMatch(publication, /python -m release_gate verify-approval/,
+    'publication must use the release gate owner for the exact approval history');
+  requireAbsent(publication, /python - <<['"]?PY/,
+    'publication must not duplicate approval policy in a workflow heredoc');
+  assert.ok(clearancePosition >= 0 && approvalPosition > clearancePosition,
+    'private clearance must precede GitHub approval verification');
   assert.ok(downloadPosition >= 0 && downloadPosition < digestPosition && privateReadPosition < publisherCredentialPosition && digestPosition < publisherCredentialPosition,
     'publication must download and verify the pending artifact before publishing credentials');
   if (/always\(\)/.test(publication)) {
