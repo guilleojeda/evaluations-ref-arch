@@ -18,29 +18,29 @@ Prepare the session with [READY.md](READY.md). Keep the signed-in store tab open
 ## Author the matching case
 
 In [AgentCore Observability](https://us-east-1.console.aws.amazon.com/bedrock-agentcore/observability?region=us-east-1&tab=traces),
-open the trace for the completed opening investigation. Use **Add to dataset**
-and create a **Fixed** dataset containing that one trace. Leave the suggested
-expected-output boxes unchecked. Edit the draft example and add both reviewed
-fields:
-
-- In the turn, set `expected_response` to `Recommend restoring Inventory access.`
-- In `metadata`, set `expected_recommendation` as shown below.
+open the trace for the completed opening investigation. Choose **Add to dataset**,
+create a new **Fixed** dataset with a unique name for this performance, and
+leave the suggested expected-output boxes unchecked. Keep the name you entered
+and copy the investigation's trace ID.
+Switch to your editor. Ask which action the agent should have recommended.
+Save the audience's requirement in `$session/review.json`:
 
 ```json
-{"action":"Restore inventory access","target":"inventory"}
+{
+  "expected_response": "Recommend restoring Inventory access.",
+  "expected_recommendation": {"action": "Restore inventory access", "target": "inventory"}
+}
 ```
 
-Save and create a version. Copy its dataset ID and the trace ID from the open
-investigation. The command below uses published version `1`; substitute the
-actual published version number if the UI assigned another one. Run it from
-the checkout with `$session` still set:
+Run this from the checkout. It applies those two fields to the selected
+trace's draft, publishes version 1, and downloads that version for scoring.
+If the command is interrupted, rerun it with the same IDs and review file.
 
 ```sh
-DATASET_ID='published-dataset-id'
-DATASET_VERSION='1'  # Enter the numbered version you published.
+DATASET_NAME='name-you-entered-in-the-console'
 TRACE_ID='opening-investigation-trace-id'
 uv run --project ref-arch --locked python talk/scripts/download-case.py \
-  --dataset "$DATASET_ID" --version "$DATASET_VERSION" --trace "$TRACE_ID" \
+  --dataset-name "$DATASET_NAME" --trace "$TRACE_ID" --review "$session/review.json" \
   --output "$session/denial-case.json"
 ```
 
@@ -98,7 +98,7 @@ Show **Expected**, **Actual** and **Native Equals** again. The case and trace ha
 
 1. Wait for **Access healthy** and alarm **OK**. Privately select **Repaired > Apply agent**. Verify **Next alarm** shows Repaired and **Publication identity > Prompt / model** matches the edited run. If the hashes differ, skip the claim that the same prompt is hosted.
 2. Activate one fresh denial. Share the new report and read its primary action. Recover privately and confirm **Access healthy** and **OK**.
-3. Open [the workflow](../.github/workflows/deploy.yml) at **Run the same audience Strands exact-action check**. Point to the `--scenario` and `--trace` arguments.
+3. Open [the workflow](../.github/workflows/deploy.yml) and find `strands_denial.py` in the audience case job. Show the same `--scenario` and `--trace` arguments you used in the IDE. Then point to the package qualification job that depends on this result.
 4. Open [Actions run #384](https://github.com/guilleojeda/evaluations-ref-arch/actions/runs/45943122055#summary-140321719185). An earlier push put the memory recommendation back. Show the denial row: expected **Restore inventory access**, actual **Increase memory, 512 MB**. The build passed, the action check failed, and GitHub skipped qualification and publication. The version shown in this historical row is optional in the current check.
 
 If GitHub is unavailable, use the [screenshot of that same historical run](recovery/index.html). For a missing live result, mark that cue pending and continue with material independent of it. Finish with [cleanup](cleanup.md).

@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import platform
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -125,6 +126,16 @@ class EnvironmentReview(unittest.TestCase):
         for scenario, history in cases.items():
             with self.subTest(scenario=scenario):
                 self.assertIs(self.approved(history), False)
+
+    def test_approval_cli_flattens_paginated_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "approvals.json"
+            path.write_text(json.dumps([[self.record()]]), encoding="utf-8")
+            self.assertEqual(0, gate().main([
+                "verify-approval", "--approvals", str(path), "--run-id", str(self.run_id),
+                "--environment-id", str(self.environment_id), "--reviewer-id", str(self.reviewer_id),
+                "--manifest-sha256", self.digest,
+            ]))
 
 
 @unittest.skipUnless(sys.platform == "linux" and platform.machine() in {"aarch64", "arm64"},

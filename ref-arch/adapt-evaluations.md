@@ -121,28 +121,22 @@ before managed scoring.
 
 ## Use the same case in CI
 
-CI must use the exact scenario and trace bytes used locally. Keep private input
-archives outside Git and bind their SHA-256 values in the CI pointer. The
-public workflow runs only the credential-free saved-report checks. The trusted
-release workflow consumes private reviewed inputs and has its own AWS and
-publication controls.
+Use the same scenario and trace bytes in the IDE and CI. The public workflow
+checks the saved examples without AWS credentials. On a release candidate, the
+trusted workflow downloads the reviewed pair from private storage and checks
+both SHA-256 digests before running the native experiment.
 
-At minimum, a local archive should contain the two files and a manifest:
-
-```sh
-sha256sum my-scenario.json my-decision-trace.json
-```
-
-The fast decision should reject a completed primary memory recommendation,
-pass an action-only restore, and report a missing or mismatched pair as
-incomplete. A passing native run is evidence for that exact prompt, case,
-trace, model, and receipt; it does not qualify a package or publish an
-endpoint.
+Open the audience case job and find `strands_denial.py --scenario` and its
+`--trace` argument. The job summary shows the expected and actual actions.
+Restoring Inventory access passes. A primary recommendation of 512 MB fails.
+If the result cannot be verified, the job reports INCOMPLETE. Both FAIL and
+INCOMPLETE stop the release before package qualification. [Release workflow](../.github/workflows/deploy.yml)
 
 ## Full qualification
 
-The protected release path additionally needs the checked Runtime package,
-reviewed denial and recovery cases, matching captured sources, pinned judge and
-telemetry, and the release manifest. Follow the talk's private preparation and
-deployment material for those inputs. The standalone public commands above do
-not require or discover any of them.
+After the fast check passes, CI runs the checked ARM64 ZIP on the reviewed
+denial and recovery cases. The deterministic findings must pass, and a
+reviewer sees the advisory judge findings alongside the reports and sources.
+The protected publication job verifies approval for that exact manifest and
+the current release head before giving the publisher AWS access.
+The final job reconciles the agent stack. [Deployment instructions](../talk/deployment.md)

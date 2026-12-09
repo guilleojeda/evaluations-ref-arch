@@ -29,7 +29,7 @@ function workflowDispatch() {
 }
 
 function routeScript() {
-  const match = workflow.match(/      - name: Select changed components\n[\s\S]*?\n        run: \|\n([\s\S]*?)(?=^      - name:)/m);
+  const match = workflow.match(/      - name: Select changed components\n[\s\S]*?\n        run: \|\n(          node talk\/scripts\/affected-stacks\.mjs --route >> "\$GITHUB_OUTPUT"\n)/m);
   assert.ok(match, 'workflow must expose the route shell used by the dispatch tests');
   return match[1].replace(/^ {10}/gm, '');
 }
@@ -139,6 +139,9 @@ test('the route shell accepts only the fixed reference-setup operation on truste
       env: {
         ...process.env,
         GITHUB_OUTPUT: output,
+        ROUTE_EVENT_NAME: eventName,
+        ROUTE_REF: ref,
+        ROUTE_SHA: 'a'.repeat(40),
         DISPATCH_COMPONENT: component,
         DISPATCH_ROTATION_FROM: rotationFrom,
         DISPATCH_ROTATION_TO: rotationTo,
@@ -149,11 +152,12 @@ test('the route shell accepts only the fixed reference-setup operation on truste
 
   const ordinary = outputFor('workflow_dispatch', releaseRef, 'agent');
   assert.equal(ordinary.result.status, 0, ordinary.result.stderr);
-  assert.match(readFileSync(ordinary.output, 'utf8'), /components=\["agent"\]/);
+  assert.match(readFileSync(ordinary.output, 'utf8'), /operation=normal/);
+  assert.match(readFileSync(ordinary.output, 'utf8'), /qualification_required=true/);
 
   const reference = outputFor('workflow_dispatch', releaseRef, 'reference-setup');
   assert.equal(reference.result.status, 0, reference.result.stderr);
-  assert.match(readFileSync(reference.output, 'utf8'), /components=\["agent"\]/,
+  assert.match(readFileSync(reference.output, 'utf8'), /operation=reference-setup/,
     'reference setup must run the agent check/publish lane, not an arbitrary component');
 
   const wrongBranch = outputFor('workflow_dispatch', mainRef, 'reference-setup');
@@ -178,7 +182,7 @@ test('normal agent publication is structurally separate from the one-time refere
   requireMatch(normal, /if:[\s\S]*?matrix\.component\s*==\s*['"]agent['"]/,
     'normal agent publication retains its component guard');
   requireMatch(normal,
-    /(?:needs\.route\.outputs\.(?:mode|operation)\s*!=\s*['"]reference-setup['"]|needs\.route\.outputs\.reference_setup\s*!=\s*['"]true['"]|inputs\.component\s*!=\s*['"]reference-setup['"])/,
+    /needs\.route\.outputs\.operation\s*!=\s*['"]reference-setup['"]/,
     'normal agent publication must explicitly exclude reference setup with a negative operation guard');
   requireAbsent(normal, /scripts\/[A-Za-z0-9_-]*reference[A-Za-z0-9_-]*\.(?:py|mjs|sh)|--(?:candidate|endpoint|runtime|sha|uri)|\$\{\{\s*inputs\./i,
     'normal publication must not invoke the reference setup implementation');
@@ -194,7 +198,7 @@ test('normal agent publication is structurally separate from the one-time refere
   requireMatch(setup, /if:[\s\S]*?matrix\.component\s*==\s*['"]agent['"]/,
     'reference setup must retain its agent component guard');
   requireMatch(setup,
-    /(?:needs\.route\.outputs\.(?:mode|operation)\s*==\s*['"]reference-setup['"]|needs\.route\.outputs\.reference_setup\s*==\s*['"]true['"]|inputs\.component\s*==\s*['"]reference-setup['"])/,
+    /needs\.route\.outputs\.operation\s*==\s*['"]reference-setup['"]/,
     'reference setup must require the positive fixed operation guard');
   const stepTrusted = /github\.event_name\s*==\s*['"]workflow_dispatch['"]/.test(setup) &&
     /github\.ref\s*==\s*['"]refs\/heads\/demo-deploy['"]/.test(setup);

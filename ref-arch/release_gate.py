@@ -10,8 +10,10 @@ credentials.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
+from pathlib import Path
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
@@ -302,6 +304,42 @@ def has_matching_approval(
     return False
 
 
+def main(argv: Sequence[str] | None = None) -> int:
+    """Verify one already-authenticated GitHub approval history response."""
+
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("command", choices=("verify-approval",))
+    parser.add_argument("--approvals", type=Path, required=True)
+    parser.add_argument("--run-id", type=int, required=True)
+    parser.add_argument("--environment-id", type=int, required=True)
+    parser.add_argument("--reviewer-id", type=int, required=True)
+    parser.add_argument("--manifest-sha256", required=True)
+    args = parser.parse_args(argv)
+    try:
+        raw = args.approvals.read_text(encoding="utf-8")
+        try:
+            history = json.loads(raw)
+        except json.JSONDecodeError:
+            # `gh api --paginate` without --slurp emits one JSON page per
+            # line. Accept that form as well as the slurped array.
+            pages = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            history = pages
+    except (OSError, json.JSONDecodeError) as error:
+        raise SystemExit(f"approval history is unreadable: {error}") from error
+    if isinstance(history, list) and history and all(isinstance(page, list) for page in history):
+        history = [entry for page in history for entry in page]
+    if not has_matching_approval(
+        read_history=lambda _run_id: history,
+        run_id=args.run_id,
+        environment_id=args.environment_id,
+        reviewer_id=args.reviewer_id,
+        manifest_sha256=args.manifest_sha256,
+    ):
+        raise SystemExit("no matching protected review approval")
+    print(json.dumps({"status": "approved", "manifestSha256": args.manifest_sha256}, sort_keys=True))
+    return 0
+
+
 __all__ = [
     "FINDINGS",
     "canonical_bytes",
@@ -309,4 +347,9 @@ __all__ = [
     "sha256_json",
     "machine_decision",
     "has_matching_approval",
+    "main",
 ]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

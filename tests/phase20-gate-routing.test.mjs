@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
@@ -31,7 +31,7 @@ function requireAbsent(value, pattern, message) {
 }
 
 function routeScript() {
-  const match = workflow.match(/      - name: Select changed components\n[\s\S]*?\n        run: \|\n([\s\S]*?)(?=^      - name:)/m);
+  const match = workflow.match(/      - name: Select changed components\n[\s\S]*?\n        run: \|\n(          node talk\/scripts\/affected-stacks\.mjs --route >> "\$GITHUB_OUTPUT"\n)/m);
   assert.ok(match, 'workflow must expose its route shell');
   return match[1].replace(/^ {10}/gm, '');
 }
@@ -49,6 +49,8 @@ function runDispatch({ component = 'agent', ref = demoRef, rotationFrom = '', ro
     env: {
       ...process.env,
       GITHUB_OUTPUT: output,
+      ROUTE_EVENT_NAME: 'workflow_dispatch',
+      ROUTE_REF: ref,
       DISPATCH_COMPONENT: component,
       DISPATCH_ROTATION_FROM: rotationFrom,
       DISPATCH_ROTATION_TO: rotationTo,
@@ -81,10 +83,14 @@ function makeRepository() {
     cwd: directory,
     encoding: 'utf8',
   }));
-  const agentInfrastructureOnly = (base, candidate) => execFileSync(process.execPath, [selector, base, candidate, '--agent-infrastructure-only'], {
+  const agentInfrastructureOnly = (base, candidate) => Object.fromEntries(execFileSync(process.execPath, [selector, '--route', base, candidate], {
     cwd: directory,
     encoding: 'utf8',
-  }).trim();
+  }).trim().split('\n').map((line) => {
+    const split = line.indexOf('=');
+    const value = line.slice(split + 1);
+    return [line.slice(0, split), value === 'true' || value === 'false' ? value === 'true' : value];
+  })).agent_infrastructure_only ? 'true' : 'false';
   return { directory, commit, affected, agentInfrastructureOnly };
 }
 
@@ -103,6 +109,14 @@ function roleTargets(jobBody) {
 
 function steps(jobBody) {
   return jobBody.split(/(?=^      - name:)/m).filter((block) => /^      - name:/m.test(block));
+}
+
+function stepRun(jobBody, pattern) {
+  const block = steps(jobBody).find((candidate) => pattern.test(candidate));
+  assert.ok(block, `missing workflow step matching ${pattern}`);
+  const match = block.match(/\n        run: \|\n([\s\S]*?)(?=\n      - name:|$)/);
+  assert.ok(match, `step ${pattern} must expose an executable shell block`);
+  return match[1].replace(/^ {10}/gm, '');
 }
 
 function stepIndex(jobBody, pattern) {
@@ -143,24 +157,20 @@ function publicationJob(gateName) {
 test('normal agent dispatch and changed-file routing remain observable', () => {
   const dispatch = runAgentDispatch();
   assert.equal(dispatch.result.status, 0, dispatch.result.stderr);
-  requireMatch(dispatch.outputText, /components=\["agent"\]/, 'agent dispatch must select only the agent component');
   requireMatch(dispatch.outputText, /operation=normal/, 'agent dispatch must select the normal operation');
-  requireMatch(dispatch.outputText, /reference_setup=false/, 'agent dispatch must not select maintenance');
   requireMatch(dispatch.outputText, /qualification_required=true/, 'normal agent dispatch must enter qualification');
-  requireMatch(dispatch.outputText, /reconcile_after_gate=true/, 'normal agent dispatch must reconcile the existing stack after publication');
+  requireMatch(dispatch.outputText, /deploy_components=\[\]/, 'normal agent dispatch must defer agent deployment until publication');
   requireMatch(routeScript(), /affected-stacks\.mjs/, 'pushes must use the changed-file selector');
 });
 
 test('manual agent infrastructure recovery reuses the checked agent matrix without qualification', () => {
   const dispatch = runDispatch({ component: 'agent-infrastructure' });
   assert.equal(dispatch.result.status, 0, dispatch.result.stderr);
-  requireMatch(dispatch.outputText, /components=\["agent"\]/);
   requireMatch(dispatch.outputText, /check_components=\[\]/);
   requireMatch(dispatch.outputText, /agent_components=\["agent"\]/);
   requireMatch(dispatch.outputText, /deploy_components=\["agent"\]/);
   requireMatch(dispatch.outputText, /agent_infrastructure_only=true/);
   requireMatch(dispatch.outputText, /qualification_required=false/);
-  requireMatch(dispatch.outputText, /reconcile_after_gate=false/);
   requireMatch(dispatch.outputText, /operation=normal/);
 
   const wrongRef = runDispatch({ component: 'agent-infrastructure', ref: 'refs/heads/main' });
@@ -172,25 +182,28 @@ test('manual agent infrastructure recovery reuses the checked agent matrix witho
   assert.match(rotated.result.stderr, /cannot combine with credential rotation/);
 });
 
-test('infrastructure recovery skips ZIP publication, evaluation, endpoint publication, and post-publication reconcile', () => {
+test('agent deployment uses the checked CloudFormation assembly without candidate asset side work', () => {
   const deploy = jobs()['deploy'];
   const evaluate = jobs()['evaluate-agent'];
   const publication = jobs()['publish-repaired'];
   const reconciliation = jobs()['reconcile-agent'];
-  const assetStep = steps(deploy).find((block) => /Resolve the checked agent file asset/.test(block));
-  const publishStep = steps(deploy).find((block) => /Publish and verify the checked agent file asset/.test(block));
-  assert.ok(assetStep && publishStep, 'the existing agent asset steps must remain explicit');
-  requireMatch(assetStep, /agent_infrastructure_only.*!=.*true/,
-    'infrastructure recovery must not resolve or upload a new Runtime asset');
-  requireMatch(publishStep, /agent_infrastructure_only.*!=.*true/,
-    'infrastructure recovery must not publish a Runtime ZIP');
+  assert.equal(existsSync(new URL('../talk/scripts/phase0-agent-asset.mjs', import.meta.url)), false,
+    'the retired candidate asset resolver must not remain as an entry point');
+  requireAbsent(deploy, /Resolve the checked agent file asset|Check agent publisher ownership before candidate asset publication|Publish and verify the checked agent file asset/,
+    'the unreachable candidate asset resolution, ownership, and upload blocks must be removed');
+  requireMatch(deploy, /Deploy and finalize the checked agent assembly[\s\S]*?bash talk\/scripts\/deploy-agent\.sh/,
+    'normal agent deployment must remain an explicit CloudFormation-owned call');
   requireMatch(deploy, /PHASE20_AGENT_INFRASTRUCTURE_ONLY: \$\{\{ needs\.route\.outputs\.agent_infrastructure_only \}\}/,
     'infrastructure recovery must use the existing deploy-agent infrastructure-only switch');
+  const fixedBootstrap = steps(deploy).find((block) => /Bootstrap the fixed reference stack from its reviewed archive/.test(block));
+  assert.ok(fixedBootstrap, 'the fixed reference bootstrap must remain explicit');
+  requireMatch(fixedBootstrap, /PHASE20_AGENT_INFRASTRUCTURE_ONLY=true/,
+    'fixed reference bootstrap must keep its infrastructure-only asset guard');
   requireMatch(evaluate, /qualification_required == 'true'/,
     'evaluation must remain limited to qualified normal agent dispatches');
   requireMatch(publication, /needs\.evaluate-agent\.result == 'success'/,
     'protected publication must remain gated by successful evaluation');
-  requireMatch(reconciliation, /reconcile_after_gate == 'true'/,
+  requireMatch(reconciliation, /qualification_required == 'true'/,
     'post-publication reconciliation must remain limited to normal protected publication');
 });
 
@@ -205,7 +218,7 @@ test('documentation-only changes stay outside consumed runtime and evaluation in
       ['ref-arch/agent-manifest.json', ['agent'], 'the packaged identity manifest is consumed at runtime'],
       ['ref-arch/reviewed_cases.py', ['agent'], 'reviewed cases are consumed by evaluation'],
       ['ref-arch/deterministic_checks.py', ['agent'], 'the deterministic policy is consumed by evaluation'],
-      ['tests/phase18_strands_experiment_test.py', ['app', 'controller', 'agent'], 'tests remain offline component-build inputs'],
+      ['tests/phase18_strands_experiment_test.py', [], 'tests remain validation-only component inputs'],
     ]) {
       const candidate = repository.commit(path);
       assert.deepEqual(repository.affected(previous, candidate).sort(), expected.sort(), message);
@@ -232,74 +245,198 @@ test('agent infrastructure-only changes retain stack reconciliation without cand
   }
 });
 
-test('qualification summary exposes only allowlisted criterion and verified private evidence for rejection', () => {
+test('qualification summary renders the safe phase20 section through its owner command', () => {
   const evaluate = jobs()['evaluate-agent'];
   const summaryStep = steps(evaluate).find((block) => /Publish only the safe qualification handoff/.test(block));
   assert.ok(summaryStep, 'evaluation must have a safe summary step');
-  const match = summaryStep.match(/\n        run: \|\n([\s\S]*)$/);
-  assert.ok(match, 'safe summary step must execute a shell script');
-  const bucket = 'incident-triage-demo-evidence-027224425948-us-east-1';
+  requireMatch(summaryStep, /ref-arch\/qualify-repaired\.py handoff/);
+  requireMatch(summaryStep, /--summary-output "\$GITHUB_STEP_SUMMARY"/);
+  requireMatch(summaryStep, /--github-output "\$GITHUB_OUTPUT"/);
+
+  const directory = mkdtempSync(join(tmpdir(), 'phase20-summary-'));
+  const qualification = join(directory, 'qualification.json');
+  const summary = join(directory, 'summary.md');
+  const output = join(directory, 'output');
   const artifact = 'a'.repeat(64);
   const manifest = 'b'.repeat(64);
   const prefix = `agent-evaluation/phase20/${artifact}/guilleojeda/12345/1/${manifest}`;
-  const consoleUrl = `https://s3.console.aws.amazon.com/s3/buckets/${bucket}?region=us-east-1&prefix=${prefix}/`;
-  const script = match[1]
-    .replace(/^ {10}/gm, '')
-    .replaceAll('${{ steps.artifact.outputs.artifact_sha256 }}', artifact)
-    .replaceAll('${{ env.PHASE20_EVIDENCE_BUCKET }}', bucket);
-  const directory = mkdtempSync(join(tmpdir(), 'phase20-summary-'));
+  const bucket = 'incident-triage-demo-evidence-027224425948-us-east-1';
+  writeFileSync(qualification, JSON.stringify({
+    status: 'rejected',
+    verdict: 'reject',
+    reason: 'private.case.s5: deterministic check failed: action',
+    artifact: { sha256: artifact },
+    reviewManifestSha256: manifest,
+    privateReview: { s3: {
+      bucket,
+      prefix,
+      qualificationKey: `${prefix}/qualification.json`,
+      consoleUrl: `https://s3.console.aws.amazon.com/s3/buckets/${bucket}?region=us-east-1&prefix=${prefix}/`,
+    } },
+  }));
   try {
-    const run = (status, verdict, reason) => {
-      const qualification = join(directory, `${status}.json`);
-      const output = join(directory, `${status}.output`);
-      const summary = join(directory, `${status}.summary`);
-      writeFileSync(qualification, JSON.stringify({
-        status,
-        verdict,
-        reason,
-        artifact: { sha256: artifact },
-        reviewManifestSha256: manifest,
-        privateReview: {
-          s3: {
-            bucket,
-            prefix,
-            qualificationKey: `${prefix}/qualification.json`,
-            consoleUrl,
-          },
-        },
-      }));
-      const result = spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
-        cwd: new URL('..', import.meta.url).pathname,
-        encoding: 'utf8',
-        env: {
-          ...process.env,
-          QUALIFICATION_PATH: qualification,
-          GITHUB_OUTPUT: output,
-          GITHUB_STEP_SUMMARY: summary,
-          AWS_REGION: 'us-east-1',
-        },
+    const result = spawnSync('python3', [
+      'ref-arch/qualify-repaired.py', 'handoff',
+      '--qualification', qualification, '--artifact-sha256', artifact,
+      '--expected-bucket', bucket, '--summary-output', summary, '--github-output', output,
+      '--region', 'us-east-1',
+    ], {
+      cwd: new URL('..', import.meta.url).pathname,
+      encoding: 'utf8',
+      env: { ...process.env, PYTHONPATH: 'ref-arch' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const rendered = readFileSync(summary, 'utf8');
+    assert.match(rendered, /### Phase 20 qualification summary/);
+    assert.match(rendered, /Safe failed criterion: Required deterministic criterion failed: action/);
+    assert.doesNotMatch(rendered, /private\.case\.s5|deterministic check failed/);
+    assert.match(readFileSync(output, 'utf8'), /qualification_sha256=[0-9a-f]{64}/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+function fakeUv(directory) {
+  const bin = join(directory, 'bin');
+  mkdirSync(bin);
+  const executable = join(bin, 'uv');
+  writeFileSync(executable, `#!/bin/sh
+case "${'${FAKE_UV_MODE:-}'}" in
+  prepare)
+    if [ "${'${FAKE_PREPARE_RESULT:-prepared}'}" = malformed ]; then
+      printf '%s\\n' '{"status":"error","reason":"private preparation detail"}'
+    else
+      printf '%s\\n' '{"status":"prepared","artifact_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
+    fi
+    ;;
+  qualify)
+    if [ "${'${FAKE_RECEIPT:-missing}'}" = malformed ]; then
+      printf '%s' '{}' > "${'${QUALIFICATION_ROOT}'}/repaired-qualification.json"
+    fi
+    printf '%s\\n' '{"status":"review_required"}'
+    ;;
+  handoff)
+    exit 1
+    ;;
+  *)
+    exit 99
+    ;;
+esac
+`);
+  chmodSync(executable, 0o755);
+  return bin;
+}
+
+function runWorkflowShell(script, env) {
+  return spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
+    cwd: new URL('..', import.meta.url).pathname,
+    encoding: 'utf8',
+    env,
+  });
+}
+
+test('fresh qualification preparation creates its root and fails safely on malformed preparation', () => {
+  const evaluate = jobs()['evaluate-agent'];
+  const preparation = stepRun(evaluate, /Prepare reviewed inputs and private qualification staging/);
+  const directory = mkdtempSync(join(tmpdir(), 'phase20-prepare-step-'));
+  try {
+    const bin = fakeUv(directory);
+    const prepareRoot = join(directory, 'runner-temp', 'phase20-inputs');
+    const qualificationRoot = join(directory, 'runner-temp', 'phase20-qualification');
+    const base = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      FAKE_UV_MODE: 'prepare',
+      PREPARE_ROOT: prepareRoot,
+      QUALIFICATION_ROOT: qualificationRoot,
+      GITHUB_OUTPUT: join(directory, 'github-output'),
+      AWS_REGION: 'us-east-1',
+      INPUT_BUCKET: 'private-evidence',
+      INPUT_POINTER: join(directory, 'pointer.json'),
+      ARTIFACT_PATH: join(directory, 'runtime.zip'),
+      REFERENCE_PATH: join(directory, 'reference.json'),
+      RUNTIME_TEMPLATE: join(directory, 'template.json'),
+      SOURCE_REVISION: 'a'.repeat(40),
+      ALARM_ARN: 'arn:alarm',
+    };
+    const prepared = runWorkflowShell(preparation, base);
+    assert.equal(prepared.status, 0, prepared.stderr);
+    assert.ok(existsSync(prepareRoot), 'preparation must create its output root before redirecting output');
+
+    const malformed = runWorkflowShell(preparation, { ...base, FAKE_PREPARE_RESULT: 'malformed' });
+    assert.notEqual(malformed.status, 0, 'malformed preparation must fail the step');
+    assert.match(malformed.stderr, /failed before evaluation/);
+    assert.doesNotMatch(malformed.stderr, /private preparation detail/);
+    assert.match(readFileSync(join(qualificationRoot, 'qualification.stderr.log'), 'utf8'), /private preparation detail/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('missing or malformed receipts and handoff failures fail closed on a fresh runner', () => {
+  const evaluate = jobs()['evaluate-agent'];
+  const qualification = stepRun(evaluate, /Run the checked package qualification/);
+  const handoff = stepRun(evaluate, /Publish only the safe qualification handoff/)
+    .replaceAll('${{ steps.artifact.outputs.artifact_sha256 }}', 'a'.repeat(64))
+    .replaceAll('${{ env.PHASE20_EVIDENCE_BUCKET }}', 'private-evidence');
+  const failClosed = stepRun(evaluate, /Fail closed on rejected or incomplete qualification/);
+  const directory = mkdtempSync(join(tmpdir(), 'phase20-qualification-step-'));
+  try {
+    const bin = fakeUv(directory);
+    for (const receiptMode of ['missing', 'malformed']) {
+      const qualificationRoot = join(directory, `runner-${receiptMode}`, 'phase20-qualification');
+      const output = join(directory, `runner-${receiptMode}`, 'github-output');
+      const result = runWorkflowShell(qualification, {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        FAKE_UV_MODE: 'qualify',
+        FAKE_RECEIPT: receiptMode,
+        QUALIFICATION_ROOT: qualificationRoot,
+        GITHUB_OUTPUT: output,
+        RUNTIME_ZIP: join(directory, 'runtime.zip'),
+        SUITE_PATH: join(directory, 'suite.json'),
+        EVALUATOR_PATH: join(directory, 'evaluator.json'),
+        RUNTIME_CONFIGURATION: join(directory, 'runtime-configuration.json'),
+        ARTIFACT_SPEC: join(directory, 'artifact-spec.json'),
+        SOURCE_SPEC: join(directory, 'source-spec.json'),
+        CONFIGURATION_SPEC: join(directory, 'configuration-spec.json'),
+        ADAPTER_SPEC: join(directory, 'adapter.json'),
+        CONTROLLER_SPEC: join(directory, 'controller.json'),
+        EVIDENCE_BUCKET: 'private-evidence',
+        EVIDENCE_PREFIX: `agent-evaluation/phase20/${'a'.repeat(64)}`,
+        ALARM_ARN: 'arn:alarm',
+        GITHUB_SHA: 'a'.repeat(40),
       });
       assert.equal(result.status, 0, result.stderr);
-      return readFileSync(summary, 'utf8');
-    };
+      const outputText = readFileSync(output, 'utf8');
+      assert.match(outputText, /qualification=\n/);
+      assert.match(outputText, /exit_status=2\n/);
+      assert.match(readFileSync(join(qualificationRoot, 'qualification.stderr.log'), 'utf8'), /no valid receipt/);
+      const failed = runWorkflowShell(failClosed, {
+        ...process.env, QUALIFY_STATUS: '2', REVIEW_READBACK_STATUS: 'skipped', RECEIPT_STATUS: 'skipped',
+      });
+      assert.equal(failed.status, 2, failed.stderr);
+    }
 
-    const rejected = run('rejected', 'reject', 'private.case.s5: deterministic check failed: action');
-    assert.match(rejected, /Safe failed criterion: Required deterministic criterion failed: action/);
-    assert.match(rejected, /Artifact SHA-256: a{64}/);
-    assert.match(rejected, /Review manifest SHA-256: b{64}/);
-    assert.match(rejected, /authenticated AWS Console.*s3\.console\.aws\.amazon\.com/);
-    assert.doesNotMatch(rejected, /private\.case\.s5|deterministic check failed: action/);
-
-    const privacyCounterexample = run('hostile_status', 'private-verdict', 'private.case.s5: deterministic check failed: secret');
-    assert.match(privacyCounterexample, /Machine qualification did not produce an eligible review handoff/);
-    assert.match(privacyCounterexample, /Status: unknown/);
-    assert.match(privacyCounterexample, /Machine verdict: unavailable/);
-    assert.doesNotMatch(privacyCounterexample, /private\.case\.s5|secret/);
-
-    const pending = run('review_required', 'review_required', 'deterministic checks and advisory results are complete');
-    assert.match(pending, /eligible, pending protected review/);
-    assert.match(pending, /authenticated AWS Console.*s3\.console\.aws\.amazon\.com/);
-    assert.doesNotMatch(pending, /deterministic checks and advisory results are complete/);
+    const handoffRoot = join(directory, 'handoff', 'phase20-qualification');
+    mkdirSync(handoffRoot, { recursive: true });
+    const qualificationPath = join(handoffRoot, 'repaired-qualification.json');
+    writeFileSync(qualificationPath, '{}');
+    const handoffResult = runWorkflowShell(handoff, {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      FAKE_UV_MODE: 'handoff',
+      QUALIFICATION_PATH: qualificationPath,
+      GITHUB_OUTPUT: join(directory, 'handoff-output'),
+      GITHUB_STEP_SUMMARY: join(directory, 'handoff-summary'),
+      AWS_REGION: 'us-east-1',
+    });
+    assert.equal(handoffResult.status, 1);
+    assert.match(handoffResult.stderr, /handoff validation failed/);
+    const handoffFailed = runWorkflowShell(failClosed, {
+      ...process.env, QUALIFY_STATUS: '0', REVIEW_READBACK_STATUS: 'success', RECEIPT_STATUS: 'failure',
+    });
+    assert.equal(handoffFailed.status, 2, handoffFailed.stderr);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -325,12 +462,12 @@ test('quality gate and protected publication use isolated roles, dependencies, a
   requireMatch(gate, /actions\/download-artifact/, 'the gate must consume the checked artifact');
   requireMatch(gate, /(?:configure-aws-credentials|sts assume-role)/,
     'the gate must acquire an evaluation session');
-  const frozenInputReadback = steps(gate).find((block) => /Retrieve and verify the frozen private evaluation inputs/.test(block));
+  const frozenInputReadback = steps(gate).find((block) => /Prepare reviewed inputs and private qualification staging/.test(block));
   assert.ok(frozenInputReadback, 'the evaluation gate must verify the frozen evaluator descriptor');
-  requireMatch(frozenInputReadback, /client\(['"]bedrock-agentcore-control['"]\)\.get_evaluator/,
-    'evaluator descriptor readback must use the AgentCore control-plane client');
-  requireAbsent(frozenInputReadback, /client\(['"]bedrock-agentcore['"]\)\.get_evaluator/,
-    'evaluator descriptor readback must not use the inference client');
+  requireMatch(frozenInputReadback, /talk\/scripts\/prepare_qualification\.py/,
+    'talk qualification preparation must use its maintained command');
+  requireAbsent(frozenInputReadback, /bedrock-agentcore['"]\)\.get_evaluator/,
+    'qualification preparation must not use the inference client');
   const evaluationOidc = steps(gate).find((block) => /Verify the evaluation OIDC case/.test(block));
   assert.ok(evaluationOidc, 'the evaluation gate must exercise its native OIDC trust case');
   requireMatch(evaluationOidc, /PHASE0_OIDC_ROLE_ARN:\s*\$\{\{\s*env\.PHASE20_EVALUATION_ROLE_ARN\s*\}\}/,
@@ -343,19 +480,16 @@ test('quality gate and protected publication use isolated roles, dependencies, a
     'the evaluation OIDC probe must not test the broad deployment role');
   const diagnostics = steps(gate).find((block) => /Preserve private qualification diagnostics/.test(block));
   assert.ok(diagnostics, 'qualification failures must have a private diagnostic path');
-  requireMatch(diagnostics, /s3api put-object/, 'qualification diagnostics must be retained in private S3');
+  requireMatch(diagnostics, /qualify-repaired\.py preserve-diagnostics/, 'qualification diagnostics must be retained by the qualification command');
+  requireMatch(diagnostics, /--diagnostic-root/, 'qualification diagnostics must identify the private root');
   requireAbsent(diagnostics, /actions\/upload-artifact|cat\s+.*qualification\.(?:stderr|summary)/i,
     'qualification diagnostics must not be published as a public artifact or echoed raw');
-  const nativeCrashEvidence = steps(gate).find((block) => /Preserve private native experiment on crash without a receipt/.test(block));
-  assert.ok(nativeCrashEvidence, 'a no-receipt qualification crash must retain native experiment evidence privately');
-  requireMatch(nativeCrashEvidence, /steps\.qualification\.outputs\.qualification\s*==\s*['"]['"]/,
-    'native experiment retention must be limited to crashes without a receipt');
-  requireMatch(nativeCrashEvidence, /tar[\s\S]*experiments/, 'native crash evidence must archive only the durable experiment directory');
-  requireMatch(nativeCrashEvidence, /--if-none-match\s+['"]\*['"]/, 'native crash evidence must use a conditional immutable write');
-  requireAbsent(nativeCrashEvidence, /actions\/upload-artifact|tar[\s\S]*\.artifacts|tar[\s\S]*node_modules|tar[\s\S]*home/i,
-    'native crash evidence must exclude runner packages and unrelated files');
   requireMatch(gate, /id:\s*review_readback[\s\S]*Publish only the safe qualification handoff[\s\S]*steps\.review_readback\.outcome\s*==\s*['"]success['"]/,
     'public qualification summary must require a successful private manifest readback');
+  const failClosed = steps(gate).find((block) => /Fail closed on rejected or incomplete qualification/.test(block));
+  assert.ok(failClosed, 'qualification failures must have a final fail-closed step');
+  requireMatch(failClosed, /REVIEW_READBACK_STATUS|steps\.review_readback\.outcome/, 'readback failure must fail the gate');
+  requireMatch(failClosed, /RECEIPT_STATUS|steps\.receipt\.outcome/, 'handoff failure must fail the gate');
   assert.ok(runStepIndex(gate, /(?:sha256sum|sha256|artifactSha256)/i) >= 0,
     'the gate must record package identity in an executed check');
   requireAbsent(gate, /continue-on-error:\s*true/i, 'machine rejection/incompleteness must fail the gate');
@@ -381,8 +515,22 @@ test('quality gate and protected publication use isolated roles, dependencies, a
   const digestPosition = runStepIndex(publication, /(?:sha256sum|sha256|artifactSha256)/i);
   const privateReadPosition = stepIndex(publication, /PHASE20_EVALUATION_ROLE_ARN/);
   const publisherCredentialPosition = stepIndex(publication, /role-to-assume:\s*\$\{\{\s*env\.PHASE20_PUBLISHER_ROLE_ARN/);
-  requireMatch(publication, /ref-arch\/qualify-repaired\.py verify-private/,
-    'publication must run the full private review verifier');
+  const clearancePosition = stepIndex(publication, /Clear the private qualification before publisher credentials/);
+  const approvalPosition = stepIndex(publication, /Verify protected approval and current head before publisher credentials/);
+  const publisherBoundaryPosition = stepIndex(publication, /Recheck protected head immediately before publication/);
+  const publishPosition = stepIndex(publication, /Publish the reviewed repaired candidate/);
+  requireMatch(publication, /ref-arch\/qualify-repaired\.py clear-private/,
+    'publication must run the qualification owner for private clearance');
+  requireMatch(publication, /python -m release_gate verify-approval/,
+    'publication must use the release gate owner for the exact approval history');
+  requireMatch(publication, /gh api --paginate --slurp .*\/approvals/,
+    'publication must preserve paginated approval history');
+  requireAbsent(publication, /python - <<['"]?PY/,
+    'publication must not duplicate approval policy in a workflow heredoc');
+  assert.ok(clearancePosition >= 0 && approvalPosition > clearancePosition,
+    'private clearance must precede GitHub approval verification');
+  assert.ok(publisherBoundaryPosition > publisherCredentialPosition && publishPosition > publisherBoundaryPosition,
+    'the protected head must be rechecked after publisher credentials and before mutation');
   assert.ok(downloadPosition >= 0 && downloadPosition < digestPosition && privateReadPosition < publisherCredentialPosition && digestPosition < publisherCredentialPosition,
     'publication must download and verify the pending artifact before publishing credentials');
   if (/always\(\)/.test(publication)) {

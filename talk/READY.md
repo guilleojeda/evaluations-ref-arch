@@ -10,6 +10,9 @@ editor plugins, generated workspaces, and the slide deck are not prerequisites.
 
 Open the [storefront](https://store.riv2026.guilleojeda.com), [failure controller](https://controller.riv2026.guilleojeda.com), [AgentCore traces](https://us-east-1.console.aws.amazon.com/bedrock-agentcore/observability?region=us-east-1&tab=traces), [workflow](../.github/workflows/deploy.yml), and [Actions run #384](https://github.com/guilleojeda/evaluations-ref-arch/actions/runs/45943122055#summary-140321719185). Keep the store tab loaded. Use a private screen to sign in and operate the controller. Share the report, trace, IDE and CI result at the cues in [quick-notes.md](quick-notes.md).
 
+Sign in to GitHub before opening run #384. Scroll to **Audience case gate** and
+check that the expected and actual recommendations are visible.
+
 ### Sign in to the two apps
 
 Use the [AWS access portal](https://dreamon.awsapps.com/start/#/) on the private display, in talk account `027224425948`, region `us-east-1`. Enter the current value in each app's **Presenter credential** field.

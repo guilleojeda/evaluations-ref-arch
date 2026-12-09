@@ -16,6 +16,10 @@
   ],
   "scripts": {
     "check": "node talk/scripts/check.mjs",
+    "verify:app": "bash talk/scripts/verify-app.sh",
+    "verify:controller": "bash talk/scripts/verify-controller.sh",
+    "verify:agent": "bash talk/scripts/verify-agent.sh",
+    "verify:presenter": "bash talk/scripts/verify-presenter.sh",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build --workspaces --if-present"
   },
