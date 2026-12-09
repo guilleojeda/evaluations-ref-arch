@@ -1,8 +1,9 @@
 node_modules/
-agent/.venv/
+ref-arch/.venv/
 __pycache__/
 *.py[cod]
 .artifacts/
+/.work/
 .DS_Store
 *.tsbuildinfo
 .env

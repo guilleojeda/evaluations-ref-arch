@@ -18,7 +18,10 @@ from unittest.mock import patch
 from botocore.exceptions import ClientError, ReadTimeoutError
 
 
-AGENT_DIR = Path(__file__).resolve().parents[2] / "agent"
+REFERENCE_DIR = Path(__file__).resolve().parents[2] / "ref-arch"
+# The Lambda adapter moved with the talk checkout; keep the offline fakes
+# importing the same physical source that the package check builds.
+ADAPTER_DIR = Path(__file__).resolve().parents[2] / "talk" / "agent"
 RUN_TABLE = "phase4-agent-runs"
 SOURCE_BUCKET = "phase4-agent-evidence"
 SOURCE_PREFIX = "agent-source/"
@@ -26,6 +29,20 @@ ALARM_ARN = "arn:aws:cloudwatch:us-east-1:123456789012:alarm:Phase4Test"
 MODEL_ID = "us.anthropic.claude-opus-5-5"
 SOURCE_REVISION = "development"
 ARTIFACT_SHA256 = "a" * 64
+RUNTIME_NAME = "IncidentTriageDemoAgent"
+RESOURCE_SCOPE = {
+    "logGroups": {
+        "gateway": "/aws/apigateway/IncidentTriageDemoApp",
+        "checkout": "/aws/lambda/IncidentTriageDemoCheckout",
+        "inventory": "/aws/lambda/IncidentTriageDemoInventory",
+    },
+    "functions": {"checkout": "IncidentTriageDemoCheckout", "inventory": "IncidentTriageDemoInventory"},
+    "gatewayName": "IncidentTriageDemoApp",
+    "apiStage": "$default",
+    "inventoryTable": "IncidentTriageDemoInventory",
+    "inventoryRoles": ["IncidentTriageDemoAppInventoryRole", "IncidentTriageDemoAppInventoryDeniedRole"],
+    "inventoryDenyPolicy": "IncidentTriageDemoInventoryReadDeny",
+}
 _DEFAULT_EVENT = object()
 SECRET_SENTINELS = ("app-secret-sentinel", "presenter-secret-sentinel", "controller-truth-sentinel")
 
@@ -570,8 +587,11 @@ def isolated_runtime(
     *,
     real_strands: bool = False,
 ) -> Iterator[tuple[Any, FakeAWSBoundary]]:
-    if str(AGENT_DIR) not in sys.path:
-        sys.path.insert(0, str(AGENT_DIR))
+    # The maintained Runtime lives in ref-arch/, while the Lambda adapter is
+    # physically retained at talk/agent/alarm_adapter.py for the talk stack.
+    for directory in (ADAPTER_DIR, REFERENCE_DIR):
+        if str(directory) not in sys.path:
+            sys.path.insert(0, str(directory))
     import strands
 
     boundary = boundary or FakeAWSBoundary()
@@ -584,6 +604,8 @@ def isolated_runtime(
         "AGENT_REGION": "us-east-1", "AGENT_APP_HTTP_API_ID": "api-123456",
         "AGENT_CANDIDATE_ID": "faulty", "AGENT_SOURCE_REVISION": SOURCE_REVISION,
         "AGENT_ARTIFACT_SHA256": ARTIFACT_SHA256, "AGENT_ENDPOINT_NAME": "faulty",
+        "AGENT_RUNTIME_NAME": RUNTIME_NAME,
+        "AGENT_RESOURCE_SCOPE_JSON": json.dumps(RESOURCE_SCOPE, sort_keys=True),
     }
     with contextlib.ExitStack() as stack:
         stack.enter_context(patch.dict(os.environ, env))
@@ -597,7 +619,7 @@ def isolated_runtime(
         # ZIP builder writes the effective prompt digest, so this disposable
         # runtime fixture must provide the same coherent package identity
         # without weakening main._manifest() or relabeling the candidate.
-        manifest = json.loads((AGENT_DIR / "agent-manifest.json").read_text(encoding="utf-8"))
+        manifest = json.loads((REFERENCE_DIR / "agent-manifest.json").read_text(encoding="utf-8"))
         manifest["promptSha256"] = module.PROMPT_SHA256
         manifest_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="phase4-manifest-")))
         manifest_path = manifest_dir / "agent-manifest.json"
@@ -608,8 +630,8 @@ def isolated_runtime(
 
 @contextlib.contextmanager
 def isolated_adapter(boundary: FakeAWSBoundary | None = None) -> Iterator[tuple[Any, FakeAWSBoundary]]:
-    if str(AGENT_DIR) not in sys.path:
-        sys.path.insert(0, str(AGENT_DIR))
+    if str(ADAPTER_DIR) not in sys.path:
+        sys.path.insert(0, str(ADAPTER_DIR))
     boundary = boundary or FakeAWSBoundary()
     env = {
         "AWS_ACCESS_KEY_ID": "test-only", "AWS_SECRET_ACCESS_KEY": "test-only", "AWS_SESSION_TOKEN": "test-only",

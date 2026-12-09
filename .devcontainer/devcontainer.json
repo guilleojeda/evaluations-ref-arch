@@ -13,6 +13,6 @@
     "AWS_DEFAULT_REGION": "us-east-1",
     "PYTHONDONTWRITEBYTECODE": "1"
   },
-  "postCreateCommand": "npm ci && uv sync --locked --project agent",
+  "postCreateCommand": "npm ci && uv sync --locked --project ref-arch",
   "waitFor": "postCreateCommand"
 }

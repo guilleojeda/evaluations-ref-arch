@@ -35,7 +35,7 @@ from botocore.validate import validate_parameters
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS_DIR = ROOT / "tests"
-AGENT_DIR = ROOT / "agent"
+AGENT_DIR = ROOT / "ref-arch"
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 if str(AGENT_DIR) not in sys.path:
@@ -305,7 +305,7 @@ class RepairedPublicationAcceptance(unittest.TestCase):
         self.scripts = self.install / "scripts"
         self.scripts.mkdir(parents=True)
 
-        manifest = json.loads((ROOT / "agent/agent-manifest.json").read_text())
+        manifest = json.loads((ROOT / "ref-arch/agent-manifest.json").read_text())
         manifest["sourceRevision"] = SOURCE_REVISION
         manifest["candidateId"] = "repaired"
         # package_runtime.py emits the executable SYSTEM_PROMPT digest, not the
@@ -314,7 +314,7 @@ class RepairedPublicationAcceptance(unittest.TestCase):
         self.prompt_sha256 = EFFECTIVE_PROMPT_SHA256
         manifest["promptSha256"] = self.prompt_sha256
         self.manifest_bytes = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
-        self.prompt_bytes = (ROOT / "agent/prompt.py").read_bytes()
+        self.prompt_bytes = (ROOT / "ref-arch/prompt.py").read_bytes()
         archive_io = io.BytesIO()
         with zipfile.ZipFile(archive_io, "w", compression=zipfile.ZIP_STORED) as archive:
             archive.writestr("agent-manifest.json", self.manifest_bytes)
@@ -510,7 +510,7 @@ class RepairedPublicationAcceptance(unittest.TestCase):
         self.temp.cleanup()
 
     def _load(self):
-        source = ROOT / "scripts" / SCRIPT
+        source = ROOT / "ref-arch" / SCRIPT
         self.assertTrue(source.is_file(), f"{SCRIPT} is missing")
         target = self.scripts / source.name
         shutil.copy2(source, target)

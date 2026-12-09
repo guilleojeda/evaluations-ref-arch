@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { createPhase21Context } from './support/phase21-agent-selection-fixture.mjs';
 import {
   TalkPublicationVerificationError,
   buildSessionBinding,
@@ -10,7 +12,7 @@ import {
   selectQualificationKey,
   validateReviewLocator,
   verifyCanonicalManifest,
-} from '../scripts/verify-talk-publication.ts';
+} from '../talk/scripts/verify-talk-publication.ts';
 
 const sourceRevision = 'a'.repeat(40);
 const artifactSha256 = 'b'.repeat(64);
@@ -98,7 +100,7 @@ function makeFixture() {
     branch: 'demo-deploy',
     gitTip: sourceRevision,
     githubTip: sourceRevision,
-    pointerPath: 'agent/qualification-input.json',
+    pointerPath: 'talk/agent/qualification-input.json',
     pointerSha256: '5'.repeat(64),
   };
   const approval = {
@@ -124,7 +126,7 @@ test('selects exactly one immutable qualification receipt', () => {
 });
 
 test('accepts both stock and carried pointer labels through parsePointer', () => {
-  const configured = JSON.parse(readFileSync(new URL('../agent/qualification-input.json', import.meta.url), 'utf8'));
+  const configured = pointer();
   assert.deepEqual(parsePointer(configured), configured);
   for (const purpose of [
     'Phase 20 reviewed private evaluation input handoff',
@@ -167,7 +169,7 @@ test('reuses the protected canonical manifest identity for numeric and Unicode f
   };
   const digest = execFileSync('python3', ['-c', [
     'import json, sys',
-    'sys.path.insert(0, "agent")',
+    'sys.path.insert(0, "ref-arch")',
     'from release_gate import sha256_json',
     'print(sha256_json(json.loads(sys.argv[1])))',
   ].join('\n'), JSON.stringify(identity)], { encoding: 'utf8' }).trim();
@@ -338,7 +340,7 @@ test('parses the real qualified v20 receipt, manifest, approval, and historical 
   };
   fixture.remote = {
     repository: 'guilleojeda/evaluations-ref-arch', branch: 'demo-deploy',
-    gitTip: actualSource, githubTip: actualSource, pointerPath: 'agent/qualification-input.json',
+    gitTip: actualSource, githubTip: actualSource, pointerPath: 'talk/agent/qualification-input.json',
     pointerSha256: '7b8786e22ded7cc43a30ee2584b8b22d6f884d0d1095b330fae0cd223fee2164',
   };
   fixture.approval = {
@@ -357,4 +359,50 @@ test('parses the real qualified v20 receipt, manifest, approval, and historical 
   assert.equal(binding.qualification.inputPointer.suiteSha256, actualSuite);
   assert.deepEqual(binding.qualification.receipt.caseIds, cases);
   assert.deepEqual(binding.qualification.inputPointer.caseIds, pointerCases);
+});
+
+test('native publication verification keeps hosted defaults and accepts the standalone deadline', async (t) => {
+  await createPhase21Context(t);
+  const observedTimeouts = [];
+  const originalTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = (milliseconds) => {
+    observedTimeouts.push(milliseconds);
+    return originalTimeout(milliseconds);
+  };
+
+  try {
+    const readiness = await import(`../talk/controller/src/agent-readiness.ts?test=${randomUUID()}`);
+
+    await assert.rejects(
+      () => readiness.verifyAgentPublication('repaired', { timeoutMs: 0 }),
+      /positive integer/,
+      'an invalid override must fail before any native read is attempted',
+    );
+    assert.deepEqual(observedTimeouts, []);
+
+    await readiness.verifyAgentPublication('repaired');
+    assert.deepEqual(observedTimeouts, [4_000, 4_000, 4_000, 4_000],
+      'worker publication verification uses the four-second request deadline');
+
+    observedTimeouts.length = 0;
+    await readiness.verifyAgentPublication('repaired', { timeoutMs: 30_000 });
+    assert.deepEqual(observedTimeouts, [30_000, 30_000, 30_000, 30_000],
+      'the standalone verifier can widen every native publication read explicitly');
+
+    observedTimeouts.length = 0;
+    const endpoint = await readiness.readAgentEndpoint();
+    assert.equal(endpoint.state, 'ready');
+    assert.deepEqual(observedTimeouts, [4_000, 4_000, 4_000, 4_000, 4_000],
+      'hosted endpoint readiness retains the four-second default');
+  } finally {
+    AbortSignal.timeout = originalTimeout;
+  }
+});
+
+test('the standalone CLI applies its independent deadline to native and direct S3 reads', () => {
+  const source = readFileSync(new URL('../talk/scripts/verify-talk-publication.ts', import.meta.url), 'utf8');
+  assert.match(source, /const standaloneReadTimeoutMs = 30_000;/);
+  assert.equal((source.match(/AbortSignal\.timeout\(standaloneReadTimeoutMs\)/g) ?? []).length, 2,
+    'both direct S3 operations use the standalone deadline');
+  assert.match(source, /verifyAgentPublication\("repaired", \{ timeoutMs: standaloneReadTimeoutMs \}\)/);
 });

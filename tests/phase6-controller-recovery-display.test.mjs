@@ -7,7 +7,7 @@ import {
   currentInventoryDisplay,
   recoveryProgressLabel,
   recoveryVerificationLabel,
-} from '../controller/src/inventory-display.mjs';
+} from '../talk/controller/src/inventory-display.mjs';
 
 test('recovery display uses the recorded phase and keeps incomplete or unknown proof distinct', () => {
   assert.equal(recoveryProgressLabel('stopping'), 'Stopping traffic');

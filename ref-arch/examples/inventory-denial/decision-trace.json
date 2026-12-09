@@ -1,0 +1,49 @@
+[
+  {
+    "traceId": "public.synthetic.inventory-denial.trace.v1",
+    "spanId": "public.synthetic.inventory-denial.span.v1",
+    "name": "chat",
+    "startTimeUnixNano": 1795691101000000000,
+    "attributes": {
+      "session.id": "public.synthetic.inventory-denial.session.v1"
+    },
+    "events": [
+      {
+        "name": "gen_ai.user.message",
+        "attributes": {
+          "content": "[{\"text\":\"Investigate the PublicInventoryDenied alarm as of 2026-11-26T11:05:00Z.\\nState: ALARM\\nStarted: 2026-11-26T11:05:00Z\\nAffected service: inventory\\nCheckout returned HTTP 502 after an Inventory read failed.\"}]"
+        }
+      },
+      {
+        "name": "gen_ai.assistant.message",
+        "attributes": {
+          "content": "[{\"reasoningContent\":{\"reasoningText\":{\"signature\":\"synthetic-signed-reasoning\"}}},{\"toolUse\":{\"toolUseId\":\"public-read-logs\",\"name\":\"search_logs\",\"input\":{\"resource\":\"inventory\",\"error\":\"ACCESS_DENIED\",\"start\":\"2026-11-26T11:00:00.000Z\",\"end\":\"2026-11-26T11:05:00.000Z\"}}}]"
+        }
+      },
+      {
+        "name": "gen_ai.tool.message",
+        "attributes": {
+          "content": "[{\"toolResult\":{\"toolUseId\":\"public-read-logs\",\"content\":[{\"json\":{\"completeness\":\"complete\",\"errors\":[],\"observations\":[{\"availableAt\":\"2026-11-26T11:04:58.000Z\",\"eventId\":\"synthetic-denial-001\",\"fields\":{\"errorCode\":\"ACCESS_DENIED\",\"errorName\":\"AccessDeniedException\",\"functionVersion\":\"74\",\"operation\":\"GetItem\",\"requestId\":\"synthetic-request-001\",\"statusCode\":502},\"ingestionTime\":\"2026-11-26T11:04:58.000Z\",\"resource\":\"inventory\",\"timestamp\":\"2026-11-26T11:04:57.000Z\"}],\"observedAt\":\"2026-11-26T11:05:00.000Z\",\"scope\":[\"inventory\"],\"truncated\":false,\"window\":{\"end\":\"2026-11-26T11:05:00.000Z\",\"start\":\"2026-11-26T11:00:00.000Z\"}}}]}}]"
+        }
+      },
+      {
+        "name": "gen_ai.assistant.message",
+        "attributes": {
+          "content": "[{\"toolUse\":{\"toolUseId\":\"public-read-config\",\"name\":\"read_configuration\",\"input\":{\"resource\":\"inventory\",\"start\":\"2026-11-26T11:00:00.000Z\",\"end\":\"2026-11-26T11:05:00.000Z\"}}}]"
+        }
+      },
+      {
+        "name": "gen_ai.tool.message",
+        "attributes": {
+          "content": "[{\"toolResult\":{\"toolUseId\":\"public-read-config\",\"content\":[{\"json\":{\"completeness\":\"complete\",\"errors\":[],\"observations\":[{\"access\":{\"policy\":\"IncidentTriageDemoInventoryReadDeny\",\"read\":\"denied\"},\"alias\":{\"FunctionVersion\":\"74\",\"Name\":\"live\",\"RevisionId\":\"synthetic-revision-74\"},\"availableAt\":\"2026-11-26T11:04:59.000Z\",\"configuration\":{\"FunctionName\":\"IncidentTriageDemoInventory\",\"MemorySize\":256,\"Role\":\"arn:aws:iam::000000000000:role/IncidentTriageDemoAppInventoryDeniedRole\",\"Version\":\"74\"},\"function\":\"IncidentTriageDemoInventory\",\"kind\":\"lambda\",\"observedAt\":\"2026-11-26T11:04:59.000Z\"},{\"access\":{\"read\":\"healthy\"},\"availableAt\":\"2026-11-26T11:04:59.000Z\",\"configuration\":{\"FunctionName\":\"IncidentTriageDemoInventory\",\"MemorySize\":256,\"Role\":\"arn:aws:iam::000000000000:role/IncidentTriageDemoAppInventoryRole\",\"Version\":\"75\",\"artifactSha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"sourceRevision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"function\":\"IncidentTriageDemoInventory\",\"kind\":\"lambda-version\",\"observedAt\":\"2026-11-26T11:04:59.000Z\"}],\"observedAt\":\"2026-11-26T11:05:00.000Z\",\"scope\":[\"inventory\"],\"truncated\":false,\"window\":{\"end\":\"2026-11-26T11:05:00.000Z\",\"start\":\"2026-11-26T11:00:00.000Z\"}}}]}}]"
+        }
+      },
+      {
+        "name": "gen_ai.choice",
+        "attributes": {
+          "message": "[{\"reasoningContent\":{\"reasoningText\":{\"signature\":\"synthetic-signed-final-reasoning\"}}},{\"toolUse\":{\"name\":\"InvestigationReport\",\"input\":{\"assessment\":\"ongoing\",\"summary\":\"The recorded answer is retained only to authenticate the decision span.\",\"recommendation\":{\"action\":\"Restore inventory access\",\"target\":\"inventory\",\"value\":\"75\",\"unit\":\"version\"}}}}]"
+        }
+      }
+    ]
+  }
+]

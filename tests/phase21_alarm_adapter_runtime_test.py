@@ -8,9 +8,10 @@ but it must not claim or write an investigation itself.
 
 The transport is controlled at the AWS boundary only.  The Runtime, report
 validation, run-store claim and existing read-only tools remain the production
-implementations from ``agent/``.  Publication records use the phase-20 tuple
-fields and the single selected row is addressed by the controller table's
-existing partition key ``AGENT_SELECTION``.
+implementations from ``ref-arch/``; the retained Lambda adapter remains in
+``talk/agent/alarm_adapter.py``.  Publication records use the phase-20 tuple fields
+and the single selected row is addressed by the controller table's existing
+partition key ``AGENT_SELECTION``.
 """
 
 from __future__ import annotations

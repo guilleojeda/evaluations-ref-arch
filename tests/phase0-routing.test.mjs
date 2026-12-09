@@ -6,10 +6,10 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const selector = fileURLToPath(new URL('../scripts/affected-stacks.mjs', import.meta.url));
+const selector = fileURLToPath(new URL('../talk/scripts/affected-stacks.mjs', import.meta.url));
 
 test('the CI selector identifies component, shared, and documentation changes across revisions', (t) => {
-  assert.ok(existsSync(selector), 'scripts/affected-stacks.mjs is missing');
+  assert.ok(existsSync(selector), 'talk/scripts/affected-stacks.mjs is missing');
   const repository = mkdtempSync(join(tmpdir(), 'demo-ci-routing-'));
   t.after(() => rmSync(repository, { recursive: true, force: true }));
 
@@ -36,23 +36,28 @@ test('the CI selector identifies component, shared, and documentation changes ac
 
   const baseline = commit('README.md');
   const docs = commit('docs/example.md');
-  const componentDocs = commit('agent/README.md');
-  const app = commit('app/web/café.tsx');
-  const controller = commit('controller/api/example.ts');
-  const agent = commit('agent/example.py');
-  const agentStack = commit('infrastructure/agent/example.ts');
+  const componentDocs = commit('talk/agent/README.md');
+  const app = commit('talk/app/web/café.tsx');
+  const controller = commit('talk/controller/api/example.ts');
+  const agent = commit('talk/agent/example.py');
+  const agentStack = commit('talk/infrastructure/agent/example.ts');
   const shared = commit('package-lock.json');
-  const agentRelease = commit('scripts/deploy-agent.sh');
-  const agentCutover = commit('scripts/retire-agent-endpoint.py');
-  const referenceSetup = commit('scripts/setup-faulty-reference.py');
-  const appRelease = commit('scripts/deploy-app.sh');
-  const controllerRelease = commit('scripts/deploy-controller.sh');
+  const agentRelease = commit('talk/scripts/deploy-agent.sh');
+  const agentCutover = commit('talk/scripts/retire-agent-endpoint.py');
+  const referenceSetup = commit('talk/scripts/setup-faulty-reference.py');
+  const appRelease = commit('talk/scripts/deploy-app.sh');
+  const controllerRelease = commit('talk/scripts/deploy-controller.sh');
   const oidcProbe = commit('.github/workflows/oidc-negative.yml');
   const releaseWorkflow = commit('.github/workflows/deploy.yml');
   const submittedCase = commit('examples/live-denial/strands_denial.py');
   const exactAction = commit('examples/live-denial/score_denial.py');
-  const caseSelection = commit('scripts/early_audience_gate.py');
-  const nativeAudienceRegistration = commit('scripts/prepare_audience_gate.py');
+  const caseSelection = commit('talk/scripts/early_audience_gate.py');
+  const nativeAudienceRegistration = commit('talk/scripts/prepare_audience_gate.py');
+  const referenceNotes = commit('ref-arch/README.md');
+  const referencePrompt = commit('ref-arch/prompt.py');
+  const referenceLock = commit('ref-arch/uv.lock');
+  const referenceGate = commit('ref-arch/release_gate.py');
+  const referenceFastCheck = commit('ref-arch/examples/live-denial/strands_denial.py');
 
 
   assert.deepEqual(affected(baseline, docs), []);
@@ -74,6 +79,13 @@ test('the CI selector identifies component, shared, and documentation changes ac
   assert.deepEqual(affected(submittedCase, exactAction), ['agent']);
   assert.deepEqual(affected(exactAction, caseSelection), ['agent']);
   assert.deepEqual(affected(caseSelection, nativeAudienceRegistration), ['agent']);
+  assert.deepEqual({
+    notes: affected(nativeAudienceRegistration, referenceNotes),
+    prompt: affected(referenceNotes, referencePrompt),
+    lock: affected(referencePrompt, referenceLock),
+    gate: affected(referenceLock, referenceGate),
+    fastCheck: affected(referenceGate, referenceFastCheck),
+  }, { notes: [], prompt: ['agent'], lock: ['agent'], gate: ['agent'], fastCheck: ['agent'] });
 
   assert.deepEqual(affected(baseline, controller), ['app', 'controller'],
     'an earlier relevant change remains visible when comparing with the last successful revision');

@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 from unittest.mock import patch
@@ -17,15 +18,16 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
-if str(TESTS) not in __import__("sys").path:
-    __import__("sys").path.insert(0, str(TESTS))
+for import_root in (TESTS, ROOT / "examples" / "live-denial"):
+    if str(import_root) not in sys.path:
+        sys.path.insert(0, str(import_root))
 
 from phase14_reviewed_cases_test import make_case, write_bundle  # noqa: E402
 from reviewed_cases import freeze_case  # noqa: E402
 
 
 def load_gate():
-    path = ROOT / "scripts" / "early_audience_gate.py"
+    path = ROOT / "talk" / "scripts" / "early_audience_gate.py"
     spec = importlib.util.spec_from_file_location("early_audience_gate_test_subject", path)
     if spec is None or spec.loader is None:
         raise RuntimeError("could not load early audience gate")
@@ -219,12 +221,12 @@ class EarlyAudienceGateTests(unittest.TestCase):
         self.assertIn("audience-case-gate:", workflow)
         self.assertIn("name: Gate audience case (fast exact action)", workflow)
         self.assertIn("Run the same audience Strands exact-action check", workflow)
-        self.assertIn("python examples/live-denial/strands_denial.py", workflow)
+        self.assertIn("python ref-arch/examples/live-denial/strands_denial.py", workflow)
         self.assertIn('--scenario "$GATE_ROOT/inputs/staging/denial-case.json"', workflow)
         self.assertIn('--trace "$GATE_ROOT/inputs/staging/original-trace.json"', workflow)
         self.assertIn('--safe-output --result "$GATE_ROOT/audience-row.json"', workflow)
-        self.assertIn('INPUT_POINTER: ${{ github.workspace }}/agent/audience-input.json', workflow)
-        self.assertIn('INPUT_POINTER: ${{ github.workspace }}/agent/qualification-input.json', workflow)
+        self.assertIn('INPUT_POINTER: ${{ github.workspace }}/talk/agent/audience-input.json', workflow)
+        self.assertIn('INPUT_POINTER: ${{ github.workspace }}/talk/agent/qualification-input.json', workflow)
         self.assertIn('test -s "$INPUT_POINTER"', workflow)
         self.assertNotIn("scripts/early_audience_gate.py \\", workflow)
         self.assertNotIn("--frozen-only", workflow)

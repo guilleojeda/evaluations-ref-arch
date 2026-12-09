@@ -12,7 +12,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "prepare_audience_gate.py"
+SCRIPT = ROOT / "talk" / "scripts" / "prepare_audience_gate.py"
 
 
 def load_script():
@@ -110,6 +110,16 @@ class PrepareAudienceGateTests(unittest.TestCase):
         dry = self.module.prepare(self._args(dry_run=True))
         self.assertEqual(dry["status"], "dry-run")
         self.assertEqual(dry["externalWrites"], 0)
+
+    def test_versionless_restore_expectation_is_valid_audience_input(self) -> None:
+        scenario = json.loads(self.fixture.scenario.read_text(encoding="utf-8"))
+        scenario["metadata"]["expected_recommendation"] = {
+            "action": "Restore inventory access",
+            "target": "inventory",
+        }
+        self.fixture.scenario.write_text(json.dumps(scenario), encoding="utf-8")
+        result = self.module.prepare(self._args(dry_run=True))
+        self.assertEqual(result["status"], "dry-run")
 
     def test_trace_identity_and_archive_tampering_fail_closed(self) -> None:
         self.fixture.trace.write_text(json.dumps([{"traceId": "different"}]), encoding="utf-8")

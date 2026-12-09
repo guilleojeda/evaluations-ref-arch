@@ -107,9 +107,9 @@ class ReferenceRotationAcceptance(unittest.TestCase):
         self.s3 = phase19.NativeS3(objects)
 
     def _new_descriptor(self, old_descriptor):
-        source = (ROOT / "agent/prompt.py").read_bytes() + b"\n# Opus 5.5 rotation fixture\n"
+        source = (ROOT / "ref-arch/prompt.py").read_bytes() + b"\n# Opus 5.5 rotation fixture\n"
         prompt_sha = sha256(source)
-        manifest = json.loads((ROOT / "agent/agent-manifest.json").read_text())
+        manifest = json.loads((ROOT / "ref-arch/agent-manifest.json").read_text())
         manifest["sourceRevision"] = NEW_REVISION
         manifest["promptSha256"] = prompt_sha
         manifest_bytes = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()

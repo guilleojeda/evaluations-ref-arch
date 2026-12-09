@@ -56,7 +56,7 @@ class ExporterPreflightAcceptance(unittest.TestCase):
             "OTEL_LOGS_EXPORTER": "none",
             "OTEL_METRICS_EXPORTER": "none",
             "OTEL_TRACES_SAMPLER": "always_on",
-            "PYTHONPATH": str(ROOT / "agent"),
+            "PYTHONPATH": str(ROOT / "ref-arch"),
             **overrides,
         })
         script = """
@@ -74,7 +74,7 @@ os._exit(0)
 """
         return subprocess.run(
             [
-                "uv", "run", "--offline", "--project", "agent", "--locked",
+                "uv", "run", "--offline", "--project", "ref-arch", "--locked",
                 "opentelemetry-instrument", sys.executable, "-c", script,
             ],
             cwd=ROOT,

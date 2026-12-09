@@ -301,22 +301,45 @@ test('investigation discovery preserves exact versioned and historical recommend
     value: 'Reinstate the role that could read the Inventory table.', unit: null };
   const canonical = run({ transitionAt: '2026-11-09T12:05:00.000Z', reportSchemaVersion: 2 });
   canonical.report.recommendation = { action: 'Restore inventory access', target: 'inventory', value: '42', unit: 'version' };
+  const actionOnly = run({ transitionAt: '2026-11-09T12:08:00.000Z', reportSchemaVersion: 2 });
+  actionOnly.report.recommendation = { action: 'Restore inventory access', target: 'inventory' };
+  const actionOnlyNull = run({ transitionAt: '2026-11-09T12:08:30.000Z', reportSchemaVersion: 2 });
+  actionOnlyNull.report.recommendation = { action: 'Restore inventory access', target: 'inventory', value: null, unit: null };
+  const wrongVersion = run({ transitionAt: '2026-11-09T12:09:00.000Z', reportSchemaVersion: 2 });
+  wrongVersion.report.recommendation = { action: 'Restore inventory access', target: 'inventory', value: '999', unit: 'version' };
+  const malformedPartial = run({ transitionAt: '2026-11-09T12:09:30.000Z', reportSchemaVersion: 2 });
+  malformedPartial.report.recommendation = { action: 'Restore inventory access', target: 'inventory', unit: 'version' };
   const malformed = run({ transitionAt: '2026-11-09T12:10:00.000Z', reportSchemaVersion: 2 });
   malformed.report.recommendation = { ...canonical.report.recommendation, value: '042' };
-  reset({ rows: [historical, canonical, malformed] });
+  reset({ rows: [historical, canonical, actionOnly, actionOnlyNull, wrongVersion, malformedPartial, malformed] });
   const originalRows = structuredClone(fixture.rows);
 
   const subsequent = await call('GET', '/api/investigations');
   assert.equal(subsequent.statusCode, 200, subsequent.body);
   const results = responseBody(subsequent).runs;
-  for (const [name, expected] of [['unversioned historical', historical], ['schema 2 canonical', canonical]]) {
+  for (const [name, expected] of [
+    ['unversioned historical', historical],
+    ['schema 2 canonical', canonical],
+    ['schema 2 action-only', actionOnly],
+    ['schema 2 action-only null', actionOnlyNull],
+    ['schema 2 wrong version', wrongVersion],
+  ]) {
     await t.test(`${name} exact and recent reads preserve what was written`, async () => {
       const exact = await call('GET', `/api/investigations?transitionAt=${encodeURIComponent(expected.transitionAt)}`);
       assert.equal(exact.statusCode, 200, exact.body);
       for (const found of [results.find((item) => item.runId === expected.runId), responseBody(exact).runs[0]]) {
         assert.equal(found.status, 'complete');
         assert.equal(found.runId, expected.runId);
-        assert.deepEqual(found.report, expected.report);
+        if (expected === actionOnly) {
+          assert.equal(found.report?.recommendation?.action, 'Restore inventory access');
+          assert.equal(found.report?.recommendation?.target, 'inventory');
+          assert.ok(found.report?.recommendation?.value === undefined || found.report?.recommendation?.value === null,
+            'an action-only restore may normalize absent detail to null but must not acquire a version');
+          assert.ok(found.report?.recommendation?.unit === undefined || found.report?.recommendation?.unit === null,
+            'an action-only restore may normalize absent detail to null but must not acquire a unit');
+        } else {
+          assert.deepEqual(found.report, expected.report);
+        }
         assert.equal(found.reportSchemaVersion, expected.reportSchemaVersion);
       }
     });
@@ -324,6 +347,8 @@ test('investigation discovery preserves exact versioned and historical recommend
   await t.test('malformed schema 2 is visibly isolated', () => {
     assert.equal(results.find((item) => item.runId === malformed.runId)?.failure?.code, 'INVALID_REPORT');
     assert.equal(results.find((item) => item.runId === malformed.runId)?.report, undefined);
+    assert.equal(results.find((item) => item.runId === malformedPartial.runId)?.failure?.code, 'INVALID_REPORT');
+    assert.equal(results.find((item) => item.runId === malformedPartial.runId)?.report, undefined);
   });
   assert.deepEqual(fixture.rows, originalRows, 'reading versions does not rewrite persisted reports');
   assertNoInvocationOrWrites();

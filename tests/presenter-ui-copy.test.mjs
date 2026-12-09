@@ -3,13 +3,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 import test from "node:test";
 import ts from "typescript";
-import { uiText } from "../controller/src/ui-text.ts";
+import { uiText } from "../talk/controller/src/ui-text.ts";
 
 const disallowed = /(?!-)[\u00b7\p{Dash}]/u;
 
 for (const component of ["app", "controller"]) {
   test(`${component} interface copy uses plain hyphens`, () => {
-    const root = new URL(`../${component}/`, import.meta.url);
+    const root = new URL(`../talk/${component}/`, import.meta.url);
     assert.doesNotMatch(readFileSync(new URL("index.html", root), "utf8"), disallowed);
     const src = new URL("src/", root);
     const files = readdirSync(src, { recursive: true }).filter(name => name.endsWith(".tsx") || basename(name) === "inventory-display.mjs");

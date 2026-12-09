@@ -46,7 +46,7 @@ SOURCE_REVISION = "a" * 40
 def effective_prompt_sha256() -> str:
     """Read the prompt identity the package builder writes for this checkout."""
 
-    prompt_path = ROOT / "agent/prompt.py"
+    prompt_path = ROOT / "ref-arch/prompt.py"
     spec = importlib.util.spec_from_file_location("phase19_effective_prompt", prompt_path)
     if spec is None or spec.loader is None:
         raise AssertionError("prompt fixture cannot be imported")
@@ -356,14 +356,14 @@ class FaultyReferenceAcceptance(unittest.TestCase):
         self.install = self.root / "installation"
         self.scripts = self.install / "scripts"
         self.scripts.mkdir(parents=True)
-        manifest = json.loads((ROOT / "agent/agent-manifest.json").read_text())
+        manifest = json.loads((ROOT / "ref-arch/agent-manifest.json").read_text())
         manifest["sourceRevision"] = SOURCE_REVISION
         # The package builder computes the manifest identity from prompt.py;
         # do the same for this disposable archive instead of pairing a
         # materialized repaired prompt with the stale development manifest.
         manifest["promptSha256"] = PROMPT_SHA256
         self.manifest_bytes = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
-        self.source_bytes = (ROOT / "agent/prompt.py").read_bytes()
+        self.source_bytes = (ROOT / "ref-arch/prompt.py").read_bytes()
         self.runtime_environment = {
             "AGENT_RUN_TABLE": "IncidentTriageDemoAgentRun",
             "AGENT_SOURCE_BUCKET": f"incident-triage-demo-evidence-{ACCOUNT}-{REGION}",
@@ -435,7 +435,7 @@ class FaultyReferenceAcceptance(unittest.TestCase):
         self.temp.cleanup()
 
     def _script_path(self) -> Path:
-        path = ROOT / "scripts" / SCRIPT
+        path = ROOT / "talk" / "scripts" / SCRIPT
         self.assertTrue(path.is_file(), f"{SCRIPT} is missing")
         return path
 
@@ -486,7 +486,7 @@ class FaultyReferenceAcceptance(unittest.TestCase):
         return result, control, adapter, controller
 
     def test_fixed_cli_entrypoint_rejects_caller_overrides_before_sdk_session(self):
-        self.assertTrue((ROOT / "scripts" / SCRIPT).is_file())
+        self.assertTrue((ROOT / "talk" / "scripts" / SCRIPT).is_file())
         for args in (["--candidate", "repaired"], ["--endpoint-name", "repaired"], ["--archive-key", "other.zip"], ["preflight", "--candidate", "repaired"]):
             with self.subTest(args=args):
                 result, control, adapter, controller = self._run_cli(args)
@@ -558,10 +558,10 @@ class FaultyReferenceAcceptance(unittest.TestCase):
     def test_production_archive_shape_checks_source_manifest_modules_and_lock(self):
         module = self._load()
         module_bytes = {
-            name: (ROOT / "agent" / name).read_bytes()
+            name: (ROOT / "ref-arch" / name).read_bytes()
             for name in ("main.py", "investigation.py", "evidence.py", "prompt.py")
         }
-        lock_bytes = (ROOT / "agent" / "uv.lock").read_bytes()
+        lock_bytes = (ROOT / "ref-arch" / "uv.lock").read_bytes()
         archive_io = io.BytesIO()
         with zipfile.ZipFile(archive_io, "w", compression=zipfile.ZIP_STORED) as archive:
             archive.writestr("agent-manifest.json", self.manifest_bytes)

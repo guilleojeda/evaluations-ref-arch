@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-const guard = fileURLToPath(new URL('../scripts/check-agent-change-set.mjs', import.meta.url));
+const guard = fileURLToPath(new URL('../talk/scripts/check-agent-change-set.mjs', import.meta.url));
 const description = {
   ChangeSetId: 'arn:aws:cloudformation:us-east-1:027224425948:changeSet/agent/22222222-2222-4222-8222-222222222222',
   StackId: 'arn:aws:cloudformation:us-east-1:027224425948:stack/IncidentTriageDemoAgent/11111111-1111-4111-8111-111111111111',

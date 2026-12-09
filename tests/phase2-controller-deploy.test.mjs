@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const guard = fileURLToPath(new URL('../scripts/check-controller-change-set.mjs', import.meta.url));
+const guard = fileURLToPath(new URL('../talk/scripts/check-controller-change-set.mjs', import.meta.url));
 const stackName = 'IncidentTriageDemoController';
 const target = 'arn:aws:cloudformation:us-east-1:027224425948';
 

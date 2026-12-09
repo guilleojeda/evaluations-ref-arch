@@ -16,8 +16,8 @@ test('both selector promotions use the ordinary push routes and a mixed prompt c
   git('init', '--quiet');
   git('config', 'user.name', 'Release fixture');
   git('config', 'user.email', 'release@example.invalid');
-  mkdirSync(join(repo, 'scripts'));
-  copyFileSync(new URL('../scripts/affected-stacks.mjs', import.meta.url), join(repo, 'scripts/affected-stacks.mjs'));
+  mkdirSync(join(repo, 'talk', 'scripts'), { recursive: true });
+  copyFileSync(new URL('../talk/scripts/affected-stacks.mjs', import.meta.url), join(repo, 'talk/scripts/affected-stacks.mjs'));
 
   function commit(files) {
     for (const [path, content] of Object.entries(files)) {
@@ -46,11 +46,11 @@ test('both selector promotions use the ordinary push routes and a mixed prompt c
     }));
   }
 
-  const initial = commit({ 'agent/prompt.py': 'faulty source' });
+  const initial = commit({ 'ref-arch/prompt.py': 'faulty source' });
   const feature = commit({
-    'agent/alarm_adapter.py': 'route from selection',
-    'infrastructure/agent/stack.ts': 'selector settings and legacy env',
-    'controller/src/backend.ts': 'authenticated selection',
+    'talk/agent/alarm_adapter.py': 'route from selection',
+    'talk/infrastructure/agent/stack.ts': 'selector settings and legacy env',
+    'talk/controller/src/backend.ts': 'authenticated selection',
     'tests/phase21-agent-selection.test.mjs': 'selector tests',
   });
   const mixed = pushRoute(initial, feature);
@@ -59,7 +59,7 @@ test('both selector promotions use the ordinary push routes and a mixed prompt c
   assert.equal(mixed.qualification_required, 'true');
   assert.equal(mixed.reference_setup, 'false');
 
-  const cleanup = commit({ 'infrastructure/agent/stack.ts': 'selector settings only' });
+  const cleanup = commit({ 'talk/infrastructure/agent/stack.ts': 'selector settings only' });
   const infra = pushRoute(feature, cleanup);
   assert.deepEqual(JSON.parse(infra.deploy_components), ['agent']);
   assert.equal(infra.agent_infrastructure_only, 'true');
@@ -67,7 +67,7 @@ test('both selector promotions use the ordinary push routes and a mixed prompt c
   assert.equal(infra.reconcile_after_gate, 'false');
   assert.equal(infra.reference_setup, 'false');
 
-  const newPrompt = commit({ 'agent/prompt.py': 'changed candidate' });
+  const newPrompt = commit({ 'ref-arch/prompt.py': 'changed candidate' });
   const withPrompt = pushRoute(feature, newPrompt);
   assert.equal(withPrompt.agent_infrastructure_only, 'false');
   assert.equal(withPrompt.qualification_required, 'true');

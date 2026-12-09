@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
-AGENT = ROOT / "agent"
+AGENT = ROOT / "ref-arch"
 if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
 if str(AGENT) not in sys.path:
@@ -107,6 +107,11 @@ class PackageExecutionIsolationTests(unittest.TestCase):
             expected = root / "child-run"
             with (
                 patch.object(captured_execution, "_verify_exporter_setup", return_value=object()),
+                patch.object(
+                    captured_execution,
+                    "_prepare_development_source",
+                    side_effect=AssertionError("ZIP source must remain unchanged"),
+                ),
                 patch.object(captured_execution, "_snapshot_imports", side_effect=AssertionError("parent eviction")),
                 patch.object(captured_execution, "_run_packaged_case_process", return_value=expected) as child,
             ):
@@ -271,6 +276,7 @@ class PackageExecutionIsolationTests(unittest.TestCase):
             self.assertIn("frozen case is not valid UTF-8 JSON", str(failure.exception))
             self.assertNotIn("positional", str(failure.exception))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "parent-watchdog process proof is Linux-only")
     def test_worker_thread_parent_termination_does_not_orphan_child(self):
         runner_source = b'''import json, os, signal, sys, threading, time\nfrom pathlib import Path\ndef _package_child_main():\n    request = json.loads(Path(sys.argv[1]).read_bytes())\n    def watch_parent():\n        with os.fdopen(request["parentWatchdogFd"], "rb") as pipe:\n            if pipe.read(1) == b"":\n                os.kill(os.getpid(), signal.SIGINT)\n    threading.Thread(target=watch_parent, daemon=True).start()\n    (Path(request["staging"]) / "child.pid").write_text(str(os.getpid()))\n    while True:\n        time.sleep(1)\nif __name__ == "__main__":\n    _package_child_main()\n'''
         wrapper = r'''

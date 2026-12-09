@@ -6,8 +6,8 @@ import { test } from 'node:test';
 const account = '027224425948';
 const region = 'us-east-1';
 const controllerTemplatePath = new URL('../.artifacts/controller/cdk/IncidentTriageDemoController.template.json', import.meta.url);
-const cfnExecutionPath = new URL('../infrastructure/bootstrap/phase0-cfn-execution-policy.yaml', import.meta.url);
-const githubBootstrapPath = new URL('../infrastructure/bootstrap/github-iam.yaml', import.meta.url);
+const cfnExecutionPath = new URL('../talk/infrastructure/bootstrap/phase0-cfn-execution-policy.yaml', import.meta.url);
+const githubBootstrapPath = new URL('../talk/infrastructure/bootstrap/github-iam.yaml', import.meta.url);
 const workerRoleName = 'IncidentTriageDemoControllerWorkerRole';
 const httpRoleName = 'IncidentTriageDemoControllerHttpRole';
 const workerBoundaryName = 'IncidentTriageDemoControllerWorkerRuntimeBoundary';
@@ -313,24 +313,6 @@ test('app release binds its positive Inventory baseline cap to the deployed func
   assert.equal(checkout.Properties.ReservedConcurrentExecutions, undefined,
     'Inventory-only capacity controls do not introduce a Checkout baseline reservation');
   assert.equal(app.Outputs.CheckoutReservedConcurrency.Value, 'unreserved');
-});
-
-test('capacity headroom observation is a region-scoped worker read in both role and boundary', () => {
-  const { Resources } = template();
-  const [workerId] = namedRole(Resources, workerRoleName);
-  const workerStatements = allRoleStatements(Resources, workerId);
-  const bootstrap = bootstrapTemplate(cfnExecutionPath);
-  const workerBoundary = bootstrapPolicy(bootstrap.Resources, workerBoundaryName);
-  for (const [label, statements] of [['worker', workerStatements], ['worker boundary', workerBoundary]]) {
-    const grants = allowedStatements(statements).filter((statement) =>
-      actionList(statement).some((pattern) => iamPatternMatches(pattern, 'lambda:GetAccountSettings')));
-    assert.equal(grants.length, 1, `${label} needs one Lambda account-settings read for reserved-concurrency headroom`);
-    assert.deepEqual(resourceList(grants[0]), ['*'], 'GetAccountSettings has no function resource scope');
-    assert.equal(grants[0].Condition?.StringEquals?.['aws:RequestedRegion'], region,
-      'the account-level read remains limited to the demo Region');
-    assertNoActionGrant(statements, ['servicequotas:RequestServiceQuotaIncrease'],
-      'the runtime must not request account quota increases');
-  }
 });
 
 test('app CloudFormation manages reservations within its existing two app function resource families', () => {

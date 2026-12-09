@@ -48,7 +48,7 @@ from reviewed_cases import freeze_case
 
 
 ROOT = Path(__file__).resolve().parents[1]
-AGENT = ROOT / "agent"
+AGENT = ROOT / "ref-arch"
 ACCOUNT = evaluate_case.ACCOUNT
 REGION = evaluate_case.REGION
 LOG_GROUP = evaluate_case.LOG_GROUP
@@ -456,7 +456,12 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
             if source.is_file():
                 shutil.copy2(source, workspace / name)
         prompt = workspace / "prompt.py"
-        if candidate == "repaired":
+        if candidate == "faulty":
+            # The checked reference now contains the repaired rule. Keep the
+            # baseline candidate genuinely faulty by restoring the immutable
+            # historical prompt fixture before deriving its manifest digest.
+            shutil.copy2(ROOT / "tests/fixtures/phase20_faulty_prompt.py", prompt)
+        else:
             prompt.write_text(
                 prompt.read_text(encoding="utf-8")
                 + '\nSYSTEM_PROMPT += "\\nPHASE18_REPAIRED_SOURCE_MARKER"\n'
@@ -465,8 +470,9 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
             )
         # package_runtime.py derives the manifest prompt identity from the
         # executable source.  Recompute it for both disposable candidates so
-        # a repaired checkout can still exercise the faulty-labelled fixture
-        # without pairing the new prompt with the stale tracked digest.
+        # A disposable candidate must carry a manifest coherent with its
+        # executable prompt, even though the tracked reference manifest is
+        # intentionally pinned to the repository's repaired source.
         spec = importlib.util.spec_from_file_location(f"phase18_{candidate}_prompt", prompt)
         if spec is None or spec.loader is None:
             raise AssertionError("phase18 prompt fixture cannot be imported")
@@ -482,7 +488,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
 
         module_path = AGENT / "development_experiment.py"
         if not module_path.is_file():
-            self.fail("Phase 18 product module is missing: agent/development_experiment.py")
+            self.fail("Phase 18 product module is missing: ref-arch/development_experiment.py")
         importlib.invalidate_caches()
         try:
             return importlib.import_module("development_experiment")
