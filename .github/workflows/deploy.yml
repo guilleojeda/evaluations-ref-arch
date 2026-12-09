@@ -47,7 +47,6 @@ env:
   PHASE0_AGENT_STACK: IncidentTriageDemoAgent
   PHASE1_WEB_BUCKET: incident-triage-demo-web-027224425948-us-east-1
   CDK_DEPLOY_ROLE_ARN: arn:aws:iam::027224425948:role/cdk-evaltalk-deploy-role-027224425948-us-east-1
-  CDK_FILE_PUBLISHING_ROLE_ARN: arn:aws:iam::027224425948:role/cdk-evaltalk-file-publishing-role-027224425948-us-east-1
   PHASE0_ASSET_BUCKET: cdk-evaltalk-assets-027224425948-us-east-1
   # Phase 20 uses separate identities for evaluation and serving publication.
   # These values are deliberately fixed workflow inputs; they are not caller-
@@ -476,20 +475,6 @@ jobs:
           cache: npm
       - name: Install the pinned deploy CLI
         run: npm ci --ignore-scripts
-      - name: Resolve the checked agent file asset
-        if: matrix.component == 'agent' && needs.route.outputs.operation != 'reference-setup' && needs.route.outputs.agent_infrastructure_only != 'true'
-        id: asset
-        shell: bash
-        env:
-          EXPECTED_BUCKET: ${{ env.PHASE0_ASSET_BUCKET }}
-        run: |
-          set -euo pipefail
-          node talk/scripts/phase0-agent-asset.mjs .artifacts/agent/cdk .artifacts/agent/runtime.zip "$EXPECTED_BUCKET" > "$RUNNER_TEMP/phase0-agent-asset.json"
-          cat "$RUNNER_TEMP/phase0-agent-asset.json"
-          echo "bucket=$(jq -r .bucketName "$RUNNER_TEMP/phase0-agent-asset.json")" >> "$GITHUB_OUTPUT"
-          echo "key=$(jq -r .objectKey "$RUNNER_TEMP/phase0-agent-asset.json")" >> "$GITHUB_OUTPUT"
-          echo "sha256=$(jq -r .runtimeSha256 "$RUNNER_TEMP/phase0-agent-asset.json")" >> "$GITHUB_OUTPUT"
-          echo "runtime=$(jq -r .runtimePath "$RUNNER_TEMP/phase0-agent-asset.json")" >> "$GITHUB_OUTPUT"
       - name: Verify the allowed OIDC case
         env:
           PHASE0_OIDC_CASE: allowed
@@ -540,108 +525,6 @@ jobs:
             [[ "$version" =~ ^[0-9]+$ && "$version" -gt 0 ]]
             echo "Verified bootstrap identity: $caller; stack=$PHASE0_CDK_BOOTSTRAP_STACK status=$status version=$version"
           )
-      - name: Check agent publisher ownership before candidate asset publication
-        if: matrix.component == 'agent' && needs.route.outputs.operation != 'reference-setup' && needs.route.outputs.agent_infrastructure_only != 'true'
-        id: agent_ownership
-        shell: bash
-        env:
-          AGENT_DEPLOY_ROLE_ARN: ${{ env.CDK_DEPLOY_ROLE_ARN }}
-        run: |
-          set -euo pipefail
-          (
-            stack_arn="arn:aws:cloudformation:${AWS_REGION}:${AWS_ACCOUNT_ID}:stack/${PHASE0_AGENT_STACK}/*"
-            ownership_policy="$(jq -cn --arg stack "$stack_arn" '{Version:"2012-10-17",Statement:[
-              {Effect:"Allow",Action:["cloudformation:DescribeStacks","cloudformation:ListStackResources"],Resource:$stack},
-              {Effect:"Allow",Action:"sts:GetCallerIdentity",Resource:"*"}
-            ]}')"
-            credentials="$(aws sts assume-role --role-arn "$AGENT_DEPLOY_ROLE_ARN" \
-              --role-session-name "phase19-agent-ownership-${GITHUB_RUN_ID}" --duration-seconds 900 \
-              --policy "$ownership_policy" --query Credentials --output json)"
-            export AWS_ACCESS_KEY_ID="$(jq -er .AccessKeyId <<<"$credentials")"
-            export AWS_SECRET_ACCESS_KEY="$(jq -er .SecretAccessKey <<<"$credentials")"
-            export AWS_SESSION_TOKEN="$(jq -er .SessionToken <<<"$credentials")"
-            unset credentials ownership_policy
-            caller="$(aws sts get-caller-identity --query Arn --output text)"
-            case "$caller" in
-              arn:aws:sts::027224425948:assumed-role/cdk-evaltalk-deploy-role-027224425948-us-east-1/*) ;;
-              *) echo "Unexpected agent ownership caller: $caller" >&2; exit 1 ;;
-            esac
-            error_file="$RUNNER_TEMP/agent-ownership.error"
-            if ! stack_state="$(aws cloudformation describe-stacks --stack-name "$PHASE0_AGENT_STACK" --output json 2>"$error_file")"; then
-              if grep -Eqi 'does not exist|not exist|ValidationError' "$error_file"; then
-                echo 'deferred=false' >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-              cat "$error_file" >&2
-              exit 1
-            fi
-            resources="$(aws cloudformation list-stack-resources --stack-name "$PHASE0_AGENT_STACK" --output json)"
-            legacy_count="$(jq '[.StackResourceSummaries[]? | select(.LogicalResourceId == "FaultyEndpoint" and .ResourceType == "AWS::BedrockAgentCore::RuntimeEndpoint")] | length' <<<"$resources")"
-            if [[ "$legacy_count" -gt 0 ]]; then
-              legacy="$(jq -r '.StackResourceSummaries[]? | select(.LogicalResourceId == "FaultyEndpoint" and .ResourceType == "AWS::BedrockAgentCore::RuntimeEndpoint") | .PhysicalResourceId // "unknown"' <<<"$resources")"
-              echo "Agent publisher still owns legacy endpoint; deferring candidate asset publication: $legacy"
-              echo 'deferred=true' >> "$GITHUB_OUTPUT"
-            else
-              echo 'deferred=false' >> "$GITHUB_OUTPUT"
-            fi
-          )
-      - name: Publish and verify the checked agent file asset
-        if: matrix.component == 'agent' && needs.route.outputs.operation != 'reference-setup' && needs.route.outputs.agent_infrastructure_only != 'true' && steps.agent_ownership.outputs.deferred != 'true'
-        shell: bash
-        env:
-          ASSET_BUCKET: ${{ steps.asset.outputs.bucket }}
-          ASSET_KEY: ${{ steps.asset.outputs.key }}
-          ASSET_SHA256: ${{ steps.asset.outputs.sha256 }}
-          ASSET_RUNTIME: ${{ steps.asset.outputs.runtime }}
-        run: |
-          set -euo pipefail
-          # This step still has the original GitHub-role credentials: the
-          # bootstrap deploy-role probe was isolated in the prior step.
-          file_policy="$(jq -cn --arg bucket "$ASSET_BUCKET" --arg key "$ASSET_KEY" '{Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["s3:GetBucketLocation","s3:ListBucket"],Resource:("arn:aws:s3:::" + $bucket)},{Effect:"Allow",Action:["s3:GetObject","s3:GetObjectVersion","s3:PutObject"],Resource:("arn:aws:s3:::" + $bucket + "/" + $key)},{Effect:"Allow",Action:["kms:GenerateDataKey","kms:Decrypt"],Resource:"*",Condition:{StringEquals:{"kms:ViaService":"s3.us-east-1.amazonaws.com"},ArnEquals:{"kms:EncryptionContext:aws:s3:arn":("arn:aws:s3:::" + $bucket + "/" + $key)}}}]}')"
-          file_credentials="$(aws sts assume-role --role-arn "$CDK_FILE_PUBLISHING_ROLE_ARN" --role-session-name phase0-file-agent-${GITHUB_RUN_ID} --duration-seconds 900 --policy "$file_policy" --query Credentials --output json)"
-          export AWS_ACCESS_KEY_ID="$(jq -r .AccessKeyId <<<"$file_credentials")"
-          export AWS_SECRET_ACCESS_KEY="$(jq -r .SecretAccessKey <<<"$file_credentials")"
-          export AWS_SESSION_TOKEN="$(jq -r .SessionToken <<<"$file_credentials")"
-          caller="$(aws sts get-caller-identity --query Arn --output text)"
-          case "$caller" in
-            arn:aws:sts::027224425948:assumed-role/cdk-evaltalk-file-publishing-role-027224425948-us-east-1/*) ;;
-            *) echo "Unexpected file-publishing caller: $caller" >&2; exit 1 ;;
-          esac
-
-          head_error="$RUNNER_TEMP/phase0-head-error"
-          uploaded=false
-          if head_json="$(aws s3api head-object --bucket "$ASSET_BUCKET" --key "$ASSET_KEY" --expected-bucket-owner "$AWS_ACCOUNT_ID" 2>"$head_error")"; then
-            version_id="$(jq -r '.VersionId // "unversioned"' <<<"$head_json")"
-            get_args=(s3api get-object --bucket "$ASSET_BUCKET" --key "$ASSET_KEY" --expected-bucket-owner "$AWS_ACCOUNT_ID")
-            [[ "$version_id" == unversioned ]] || get_args+=(--version-id "$version_id")
-            get_args+=("$RUNNER_TEMP/phase0-agent-existing.zip")
-            aws "${get_args[@]}" >/dev/null
-            existing_sha="$(sha256sum "$RUNNER_TEMP/phase0-agent-existing.zip" | awk '{print $1}')"
-            test "$existing_sha" = "$ASSET_SHA256" || { echo "Refusing to overwrite a different CDK asset object" >&2; exit 1; }
-          else
-            if ! grep -Eq '404|NotFound|NoSuchKey' "$head_error"; then
-              cat "$head_error" >&2
-              exit 1
-            fi
-            put_json="$(aws s3api put-object --bucket "$ASSET_BUCKET" --key "$ASSET_KEY" --body "$ASSET_RUNTIME" --if-none-match '*' --expected-bucket-owner "$AWS_ACCOUNT_ID")"
-            uploaded=true
-            version_id="$(jq -r '.VersionId // "unversioned"' <<<"$put_json")"
-            echo "Uploaded new agent asset version: bucket=$ASSET_BUCKET key=$ASSET_KEY version_id=$version_id"
-            if [[ "$version_id" == unversioned ]]; then
-              head_json="$(aws s3api head-object --bucket "$ASSET_BUCKET" --key "$ASSET_KEY" --expected-bucket-owner "$AWS_ACCOUNT_ID")"
-            else
-              head_json="$(aws s3api head-object --bucket "$ASSET_BUCKET" --key "$ASSET_KEY" --version-id "$version_id" --expected-bucket-owner "$AWS_ACCOUNT_ID")"
-            fi
-          fi
-          get_args=(s3api get-object --bucket "$ASSET_BUCKET" --key "$ASSET_KEY" --expected-bucket-owner "$AWS_ACCOUNT_ID")
-          [[ "$version_id" == unversioned ]] || get_args+=(--version-id "$version_id")
-          get_args+=("$RUNNER_TEMP/phase0-agent-runtime-verified.zip")
-          aws "${get_args[@]}" >/dev/null
-          downloaded_sha="$(sha256sum "$RUNNER_TEMP/phase0-agent-runtime-verified.zip" | awk '{print $1}')"
-          test "$downloaded_sha" = "$ASSET_SHA256"
-          size="$(jq -r .ContentLength <<<"$head_json")"
-          echo "Verified agent asset bytes: bucket=$ASSET_BUCKET key=$ASSET_KEY sha256=$downloaded_sha bytes=$size version_id=$version_id uploaded=$uploaded"
-
       - name: Deploy the checked app assembly
         if: matrix.component == 'app'
         shell: bash

@@ -144,6 +144,7 @@ test('maintained checkout does not retain the old slide or S0-S5 launcher/checkp
 
   const activeRunbooksAndLaunchers = maintained.filter((path) =>
     /\.(?:md|mdx|rst|txt|json|ya?ml|mjs|cjs|js|ts|tsx|py|sh|jq|toml|patch)$/i.test(path)
+      && existsSync(join(ROOT, path))
       && (path === 'README.md'
       || path.startsWith('talk/')
       || path.startsWith('scripts/')

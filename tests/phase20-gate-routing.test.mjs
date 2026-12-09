@@ -172,20 +172,23 @@ test('manual agent infrastructure recovery reuses the checked agent matrix witho
   assert.match(rotated.result.stderr, /cannot combine with credential rotation/);
 });
 
-test('infrastructure recovery skips ZIP publication, evaluation, endpoint publication, and post-publication reconcile', () => {
+test('agent deployment uses the checked CloudFormation assembly without candidate asset side work', () => {
   const deploy = jobs()['deploy'];
   const evaluate = jobs()['evaluate-agent'];
   const publication = jobs()['publish-repaired'];
   const reconciliation = jobs()['reconcile-agent'];
-  const assetStep = steps(deploy).find((block) => /Resolve the checked agent file asset/.test(block));
-  const publishStep = steps(deploy).find((block) => /Publish and verify the checked agent file asset/.test(block));
-  assert.ok(assetStep && publishStep, 'the existing agent asset steps must remain explicit');
-  requireMatch(assetStep, /agent_infrastructure_only.*!=.*true/,
-    'infrastructure recovery must not resolve or upload a new Runtime asset');
-  requireMatch(publishStep, /agent_infrastructure_only.*!=.*true/,
-    'infrastructure recovery must not publish a Runtime ZIP');
+  assert.equal(existsSync(new URL('../talk/scripts/phase0-agent-asset.mjs', import.meta.url)), false,
+    'the retired candidate asset resolver must not remain as an entry point');
+  requireAbsent(deploy, /Resolve the checked agent file asset|Check agent publisher ownership before candidate asset publication|Publish and verify the checked agent file asset/,
+    'the unreachable candidate asset resolution, ownership, and upload blocks must be removed');
+  requireMatch(deploy, /Deploy and finalize the checked agent assembly[\s\S]*?bash talk\/scripts\/deploy-agent\.sh/,
+    'normal agent deployment must remain an explicit CloudFormation-owned call');
   requireMatch(deploy, /PHASE20_AGENT_INFRASTRUCTURE_ONLY: \$\{\{ needs\.route\.outputs\.agent_infrastructure_only \}\}/,
     'infrastructure recovery must use the existing deploy-agent infrastructure-only switch');
+  const fixedBootstrap = steps(deploy).find((block) => /Bootstrap the fixed reference stack from its reviewed archive/.test(block));
+  assert.ok(fixedBootstrap, 'the fixed reference bootstrap must remain explicit');
+  requireMatch(fixedBootstrap, /PHASE20_AGENT_INFRASTRUCTURE_ONLY=true/,
+    'fixed reference bootstrap must keep its infrastructure-only asset guard');
   requireMatch(evaluate, /qualification_required == 'true'/,
     'evaluation must remain limited to qualified normal agent dispatches');
   requireMatch(publication, /needs\.evaluate-agent\.result == 'success'/,
