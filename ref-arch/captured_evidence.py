@@ -41,6 +41,10 @@ SCHEMA_VERSION = 1
 SOURCE_NAMES = ("logs", "metrics", "configuration", "changeHistory")
 MAX_BUNDLE_BYTES = 2 * 1024 * 1024
 SUPPORTED_METRIC_PERIODS = frozenset({1, 5, 10, 20, 30, 60, 120, 300, 600, 900, 1800})
+METRIC_POINT_TIME_GAP = (
+    "metric points have bucket times and values but no individual observation times; "
+    "the whole-query time cannot substantiate those point citations"
+)
 _UTC_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _FRACTION_RE = re.compile(r"[.,]([0-9]{1,9})(?=Z$|[+-][0-9]{2}:?[0-9]{2}$)")
 
@@ -751,6 +755,16 @@ class CapturedEvidenceTools(EvidenceTools):
         truncated = len(records) > limit
         if truncated:
             records = records[:limit]
+        point_clock_gap = any(
+            isinstance(series.get("observedAt"), list)
+            and any(observed_at is None for observed_at in series["observedAt"])
+            for series in records
+        )
+        if point_clock_gap:
+            # Keep this factual limitation at the front of the bounded gap
+            # list so a compact fallback cannot discard it behind coverage
+            # diagnostics.
+            gaps.insert(0, METRIC_POINT_TIME_GAP)
         full_buckets = max(0, end_ns // bucket_ns - (start_ns + bucket_ns - 1) // bucket_ns)
         for series_id in sorted(selected_ids):
             sample_count = len(by_series.get(series_id, {}).get("Timestamps", []))
@@ -759,8 +773,27 @@ class CapturedEvidenceTools(EvidenceTools):
         if not selected_ids or full_buckets == 0:
             gaps.append("no native metric buckets cover the requested scope and window")
         result_query = {"metrics": query_metrics, "periodSeconds": native_period}
-        return self._source_result("metrics", "cloudwatch", resources, window, result_query, records,
-                                   gaps=gaps, truncated=truncated)
+        result = self._source_result("metrics", "cloudwatch", resources, window, result_query, records,
+                                     gaps=gaps, truncated=truncated)
+        # The warning participates in the existing result bound. Remove it
+        # only when that bound discarded every point that lacked a clock.
+        returned = result.get("observations")
+        returned_point_clock_gap = any(
+            isinstance(series, Mapping)
+            and isinstance(series.get("observedAt"), list)
+            and any(observed_at is None for observed_at in series["observedAt"])
+            for series in (returned if isinstance(returned, list) else ())
+        )
+        if point_clock_gap and not returned_point_clock_gap:
+            result["gaps"] = [gap for gap in result.get("gaps", []) if gap != METRIC_POINT_TIME_GAP]
+            if (
+                not result["gaps"]
+                and not result.get("errors")
+                and source.get("completeness") == "complete"
+                and not result.get("truncated")
+            ):
+                result["completeness"] = "complete"
+        return result
 
     def _query_configuration(self, resources: Sequence[str]) -> dict[str, Any]:
         source, missing = self._source("configuration", resources)
