@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sys
 from tempfile import NamedTemporaryFile
+from time import sleep
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -15,7 +16,16 @@ from botocore.exceptions import BotoCoreError, ClientError
 def download(client, dataset, version, trace, output):
     if not re.fullmatch(r"[1-9][0-9]*", version):
         raise ValueError("Choose a numbered published dataset version.")
-    page = client.list_dataset_examples(datasetId=dataset, datasetVersion=version)
+    for attempt in range(6):
+        try:
+            page = client.list_dataset_examples(datasetId=dataset, datasetVersion=version)
+            break
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ResourceNotFoundException" or attempt == 5:
+                raise
+            if attempt == 0:
+                print("Waiting for the published dataset version to become visible.", file=sys.stderr)
+            sleep(3)
     examples = page["examples"]
     if page.get("datasetVersion") != version or page.get("nextToken") or len(examples) != 1:
         raise ValueError("The published version must contain exactly one example.")
