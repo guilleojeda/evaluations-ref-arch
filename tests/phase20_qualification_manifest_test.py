@@ -456,6 +456,71 @@ class QualificationManifestTests(unittest.TestCase):
                 summary_output=self.root / "summary.md",
             )
 
+    def _clear_private_fixture(self):
+        receipt_path, receipt = self._build()
+        bucket = "private-evidence"
+        prefix = f"agent-evaluation/phase20/{receipt['artifact']['sha256']}/example/101/1/{receipt['reviewManifestSha256']}"
+        qualification_key = f"{prefix}/qualification.json"
+        remote = copy.deepcopy(receipt)
+        remote["privateReview"]["s3"] = {
+            "bucket": bucket, "prefix": prefix, "qualificationKey": qualification_key,
+        }
+        receipt_bytes = json.dumps(remote, sort_keys=True).encode() + b"\n"
+        review = self.root / "qualification" / "review"
+        index = json.loads((review / "index.json").read_text(encoding="utf-8"))
+        objects = {
+            (bucket, qualification_key): receipt_bytes,
+            (bucket, f"{prefix}/index.json"): (review / "index.json").read_bytes(),
+        }
+        for name in index["contentFiles"]:
+            objects[(bucket, f"{prefix}/{name}")] = (review / name).read_bytes()
+
+        class Body:
+            def __init__(self, value):
+                self.value = value
+
+            def read(self):
+                return self.value
+
+        class S3:
+            def get_object(self, **request):
+                return {"Body": Body(objects[(request["Bucket"], request["Key"])])}
+
+        fake_boto3 = types.SimpleNamespace(Session=lambda **_kwargs: types.SimpleNamespace(client=lambda _name: S3()))
+        args = [
+            "clear-private", "--bucket", bucket, "--qualification-key", qualification_key,
+            "--qualification-sha256", hashlib.sha256(receipt_bytes).hexdigest(),
+            "--artifact-sha256", receipt["artifact"]["sha256"], "--repository-owner", "example",
+            "--repository", "example/demo", "--run-id", "101", "--run-attempt", "1",
+            "--expected-manifest", receipt["reviewManifestSha256"], "--current-head", "a" * 40,
+            "--runtime-zip", str(self.runtime_zip), "--review-root", str(self.root / "fetched-review"),
+            "--qualification-output", str(self.root / "fetched-qualification.json"),
+            "--clearance-output", str(self.root / "clearance.json"),
+        ]
+        return args, objects, fake_boto3, receipt_bytes
+
+    def test_clear_private_cli_fetches_exact_receipt_and_review(self):
+        args, _objects, fake_boto3, receipt_bytes = self._clear_private_fixture()
+        with patch.dict(sys.modules, {"boto3": fake_boto3}), patch.dict(os.environ, {"GITHUB_OUTPUT": str(self.root / "output")}):
+            self.assertEqual(0, self.qualify.main(args))
+        self.assertEqual(receipt_bytes, (self.root / "fetched-qualification.json").read_bytes())
+        self.assertEqual("cleared", json.loads((self.root / "clearance.json").read_text())["status"])
+
+    def test_clear_private_cli_rejects_altered_receipt_and_stale_head(self):
+        args, objects, fake_boto3, _receipt_bytes = self._clear_private_fixture()
+        key = next(key for key in objects if key[1].endswith("/qualification.json"))
+        objects[key] += b"tampered"
+        with patch.dict(sys.modules, {"boto3": fake_boto3}):
+            self.assertEqual(2, self.qualify.main(args))
+        args, _objects, fake_boto3, _receipt_bytes = self._clear_private_fixture()
+        args[args.index("--repository-owner") + 1] = "attacker"
+        with patch.dict(sys.modules, {"boto3": fake_boto3}):
+            self.assertEqual(2, self.qualify.main(args))
+        args, _objects, fake_boto3, _receipt_bytes = self._clear_private_fixture()
+        args[args.index("--current-head") + 1] = "b" * 40
+        with patch.dict(sys.modules, {"boto3": fake_boto3}):
+            self.assertEqual(2, self.qualify.main(args))
+
     def test_full_qualification_and_protected_verify_cli(self):
         config_path = self.root / "runtime-config.json"
         config_path.write_text(json.dumps(self.configuration), encoding="utf-8")

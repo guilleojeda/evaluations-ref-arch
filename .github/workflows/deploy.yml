@@ -878,7 +878,7 @@ jobs:
           QUALIFICATION_SHA256: ${{ needs.evaluate-agent.outputs.qualification_sha256 }}
           REVIEW_MANIFEST_SHA256: ${{ needs.evaluate-agent.outputs.review_manifest_sha256 }}
           ARTIFACT_SHA256: ${{ needs.evaluate-agent.outputs.artifact_sha256 }}
-          EVALUATION_RUN_ID: ${{ needs.evaluate-agent.outputs.evaluation_run_id }}
+          EVALUATION_RUN_ID: ${{ github.run_id }}
           EVALUATION_RUN_ATTEMPT: ${{ needs.evaluate-agent.outputs.evaluation_run_attempt }}
           REPOSITORY_OWNER: ${{ github.repository_owner }}
           REPOSITORY: ${{ github.repository }}
@@ -893,12 +893,12 @@ jobs:
             arn:aws:sts::027224425948:assumed-role/IncidentTriageDemoGitHubEvaluation/*) ;;
             *) echo "Unexpected private-review caller: $caller" >&2; exit 1 ;;
           esac
-          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python ref-arch/protected_clearance.py \
+          PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python ref-arch/qualify-repaired.py clear-private \
             --bucket "$REVIEW_BUCKET" --qualification-key "$QUALIFICATION_KEY" \
             --qualification-sha256 "$QUALIFICATION_SHA256" --artifact-sha256 "$ARTIFACT_SHA256" \
             --repository-owner "$REPOSITORY_OWNER" --repository "$REPOSITORY" \
             --run-id "$EVALUATION_RUN_ID" --run-attempt "$EVALUATION_RUN_ATTEMPT" \
-            --manifest-sha256 "$REVIEW_MANIFEST_SHA256" --current-head "$CURRENT_HEAD" \
+            --expected-manifest "$REVIEW_MANIFEST_SHA256" --current-head "$CURRENT_HEAD" \
             --runtime-zip "$RUNTIME_ZIP" --review-root "$PRIVATE_ROOT/review" \
             --qualification-output "$PRIVATE_ROOT/qualification.json" \
             --clearance-output "$RUNNER_TEMP/phase20-private-clearance.json"
@@ -927,7 +927,7 @@ jobs:
             exit 1
           }
           approvals="$RUNNER_TEMP/phase20-approvals.json"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > "$approvals"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > "$approvals"
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m release_gate verify-approval \
             --approvals "$approvals" --run-id "$GITHUB_RUN_ID" --environment-id "$environment_id" \
             --reviewer-id "$REQUIRED_REVIEWER_ID" --manifest-sha256 "$REVIEW_MANIFEST_SHA256"
@@ -962,13 +962,27 @@ jobs:
             *) echo "Unexpected publisher caller: $caller" >&2; exit 1 ;;
           esac
           echo "Verified publisher identity: $caller"
+      - name: Recheck protected head immediately before publication
+        id: boundary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          verified_head="$(gh api "repos/$GITHUB_REPOSITORY/commits/demo-deploy" --jq .sha)"
+          [[ "$verified_head" == "$EXPECTED_HEAD" ]] || {
+            echo "demo-deploy advanced after publisher credentials were acquired" >&2
+            exit 1
+          }
+          echo "verified_head=$verified_head" >> "$GITHUB_OUTPUT"
       - name: Publish the reviewed repaired candidate
         env:
           PHASE20_QUALIFICATION_PATH: ${{ steps.approval.outputs.qualification }}
           PHASE20_ARTIFACT_PATH: ${{ github.workspace }}/.artifacts/agent/runtime.zip
           PHASE20_SOURCE_REVISION: ${{ github.sha }}
-          PHASE20_CURRENT_HEAD: ${{ steps.approval.outputs.verified_head }}
-          PHASE20_VERIFIED_HEAD: ${{ steps.approval.outputs.verified_head }}
+          PHASE20_CURRENT_HEAD: ${{ steps.boundary.outputs.verified_head }}
+          PHASE20_VERIFIED_HEAD: ${{ steps.boundary.outputs.verified_head }}
           PHASE20_ARTIFACT_SHA256: ${{ steps.approval.outputs.artifact_sha256 }}
           PHASE20_REVIEW_MANIFEST_SHA256: ${{ steps.approval.outputs.review_manifest_sha256 }}
         run: uv run --offline --project ref-arch --locked python ref-arch/publish-repaired.py

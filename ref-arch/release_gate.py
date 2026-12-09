@@ -316,9 +316,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--manifest-sha256", required=True)
     args = parser.parse_args(argv)
     try:
-        history = json.loads(args.approvals.read_text(encoding="utf-8"))
+        raw = args.approvals.read_text(encoding="utf-8")
+        try:
+            history = json.loads(raw)
+        except json.JSONDecodeError:
+            # `gh api --paginate` without --slurp emits one JSON page per
+            # line. Accept that form as well as the slurped array.
+            pages = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            history = pages
     except (OSError, json.JSONDecodeError) as error:
         raise SystemExit(f"approval history is unreadable: {error}") from error
+    if isinstance(history, list) and history and all(isinstance(page, list) for page in history):
+        history = [entry for page in history for entry in page]
     if not has_matching_approval(
         read_history=lambda _run_id: history,
         run_id=args.run_id,

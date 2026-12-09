@@ -1604,12 +1604,97 @@ def preserve_private_diagnostics(
     return retained
 
 
+def clear_private_handoff(
+    *,
+    bucket: str,
+    qualification_key: str,
+    qualification_sha256: str,
+    artifact_sha256: str,
+    repository_owner: str,
+    repository: str,
+    run_id: str,
+    run_attempt: str,
+    manifest_sha256: str,
+    current_head: str,
+    runtime_zip: str | Path,
+    review_root: str | Path,
+    qualification_output: str | Path,
+    clearance_output: str | Path,
+    region: str = DEFAULT_REGION,
+) -> dict[str, Any]:
+    """Fetch and clear the immutable private handoff before publisher creds."""
+
+    if not all(SHA256_RE.fullmatch(value) for value in (qualification_sha256, artifact_sha256, manifest_sha256)):
+        raise ValueError("private handoff digest is malformed")
+    if not REVISION_RE.fullmatch(current_head) or not run_id.isdigit() or not run_attempt.isdigit():
+        raise ValueError("private handoff GitHub identity is malformed")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}", repository_owner) or not repository.startswith(repository_owner + "/"):
+        raise ValueError("private handoff repository is outside the evaluated actor")
+    prefix = f"agent-evaluation/phase20/{artifact_sha256}/{repository_owner}/{run_id}/{run_attempt}/{manifest_sha256}"
+    if qualification_key != f"{prefix}/qualification.json":
+        raise ValueError("qualification key is not bound to this artifact, actor, run, attempt, and manifest")
+
+    import boto3
+
+    s3 = boto3.Session(region_name=region).client("s3")
+    response = s3.get_object(Bucket=bucket, Key=qualification_key)
+    body = response.get("Body")
+    if body is None or not hasattr(body, "read"):
+        raise ValueError("private qualification receipt has no readable body")
+    raw = body.read()
+    if not isinstance(raw, bytes) or sha256_bytes(raw) != qualification_sha256:
+        raise ValueError("private qualification digest differs from the evaluated receipt")
+    try:
+        receipt = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ValueError("private qualification receipt is malformed") from error
+    if not isinstance(receipt, Mapping) or receipt.get("status") != "review_required":
+        raise ValueError("qualification is not an eligible machine review")
+    if receipt.get("sourceRevision") != current_head:
+        raise ValueError("qualification is for a superseded demo-deploy head")
+    github = receipt.get("github")
+    if not isinstance(github, Mapping) or any(github.get(key) != value for key, value in {
+        "repositoryOwner": repository_owner, "repository": repository,
+        "runId": run_id, "runAttempt": run_attempt, "headSha": current_head,
+    }.items()):
+        raise ValueError("qualification GitHub identity differs from the evaluated handoff")
+    private = receipt.get("privateReview")
+    remote = private.get("s3") if isinstance(private, Mapping) else None
+    if not isinstance(remote, Mapping) or remote.get("bucket") != bucket or remote.get("prefix") != prefix or remote.get("qualificationKey") != qualification_key:
+        raise ValueError("qualification private review binding differs from the fetched object")
+
+    qualification_path = Path(qualification_output).resolve()
+    _write_private(qualification_path, raw)
+    fetch_private_review(s3, bucket, prefix, Path(review_root), manifest_sha256)
+    verify_private_clearance(
+        review_root=review_root,
+        qualification_path=qualification_path,
+        expected_manifest=manifest_sha256,
+        current_head=current_head,
+        clearance_output=clearance_output,
+    )
+    runtime_path = Path(runtime_zip)
+    if sha256_bytes(_read_file(runtime_path, "checked Runtime ZIP")) != artifact_sha256:
+        raise ValueError("checked Runtime ZIP differs from the evaluated artifact")
+    result = {
+        "status": "cleared", "qualification": str(qualification_path),
+        "artifactSha256": artifact_sha256, "reviewManifestSha256": manifest_sha256,
+        "verifiedHead": current_head,
+    }
+    github_output = os.environ.get("GITHUB_OUTPUT")
+    if github_output:
+        with Path(github_output).open("a", encoding="utf-8") as output:
+            for key, value in (("qualification", result["qualification"]), ("artifact_sha256", artifact_sha256), ("review_manifest_sha256", manifest_sha256), ("verified_head", current_head)):
+                output.write(f"{key}={value}\n")
+    return result
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
         nargs="?",
-        choices=("qualify", "fetch-private", "verify-private", "verify-manifest", "handoff", "preserve-diagnostics"),
+        choices=("qualify", "fetch-private", "verify-private", "verify-manifest", "handoff", "preserve-diagnostics", "clear-private"),
         default="qualify",
     )
     parser.add_argument("--runtime-zip", type=Path)
@@ -1641,6 +1726,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--diagnostic-root", type=Path)
     parser.add_argument("--run-id")
     parser.add_argument("--run-attempt")
+    parser.add_argument("--qualification-key")
+    parser.add_argument("--qualification-sha256")
+    parser.add_argument("--repository-owner")
+    parser.add_argument("--repository")
+    parser.add_argument("--qualification-output", type=Path)
     return parser
 
 
@@ -1707,6 +1797,25 @@ def main(argv: Sequence[str] | None = None) -> int:
                 region=args.region,
             )
             print(json.dumps({"status": "preserved", "diagnostics": retained}, sort_keys=True))
+            return 0
+        if args.command == "clear-private":
+            required = (args.bucket, args.qualification_key, args.qualification_sha256, args.artifact_sha256,
+                        args.repository_owner, args.repository, args.run_id, args.run_attempt,
+                        args.expected_manifest, args.current_head, args.runtime_zip, args.review_root,
+                        args.qualification_output, args.clearance_output)
+            if not all(required):
+                raise ValueError("clear-private requires the private receipt, package, GitHub, and output bindings")
+            result = clear_private_handoff(
+                bucket=args.bucket, qualification_key=args.qualification_key,
+                qualification_sha256=args.qualification_sha256, artifact_sha256=args.artifact_sha256,
+                repository_owner=args.repository_owner, repository=args.repository,
+                run_id=args.run_id, run_attempt=args.run_attempt,
+                manifest_sha256=args.expected_manifest, current_head=args.current_head,
+                runtime_zip=args.runtime_zip, review_root=args.review_root,
+                qualification_output=args.qualification_output, clearance_output=args.clearance_output,
+                region=args.region,
+            )
+            print(json.dumps(result, sort_keys=True))
             return 0
         if args.runtime_zip is None or args.suite is None or args.evaluator is None or args.output_root is None:
             raise ValueError("qualify requires --runtime-zip, --suite, --evaluator, and --output-root")

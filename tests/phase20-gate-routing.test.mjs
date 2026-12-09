@@ -363,14 +363,20 @@ test('quality gate and protected publication use isolated roles, dependencies, a
   const publisherCredentialPosition = stepIndex(publication, /role-to-assume:\s*\$\{\{\s*env\.PHASE20_PUBLISHER_ROLE_ARN/);
   const clearancePosition = stepIndex(publication, /Clear the private qualification before publisher credentials/);
   const approvalPosition = stepIndex(publication, /Verify protected approval and current head before publisher credentials/);
-  requireMatch(publication, /ref-arch\/protected_clearance\.py/,
-    'publication must run the purpose-built private clearance owner');
+  const publisherBoundaryPosition = stepIndex(publication, /Recheck protected head immediately before publication/);
+  const publishPosition = stepIndex(publication, /Publish the reviewed repaired candidate/);
+  requireMatch(publication, /ref-arch\/qualify-repaired\.py clear-private/,
+    'publication must run the qualification owner for private clearance');
   requireMatch(publication, /python -m release_gate verify-approval/,
     'publication must use the release gate owner for the exact approval history');
+  requireMatch(publication, /gh api --paginate --slurp .*\/approvals/,
+    'publication must preserve paginated approval history');
   requireAbsent(publication, /python - <<['"]?PY/,
     'publication must not duplicate approval policy in a workflow heredoc');
   assert.ok(clearancePosition >= 0 && approvalPosition > clearancePosition,
     'private clearance must precede GitHub approval verification');
+  assert.ok(publisherBoundaryPosition > publisherCredentialPosition && publishPosition > publisherBoundaryPosition,
+    'the protected head must be rechecked after publisher credentials and before mutation');
   assert.ok(downloadPosition >= 0 && downloadPosition < digestPosition && privateReadPosition < publisherCredentialPosition && digestPosition < publisherCredentialPosition,
     'publication must download and verify the pending artifact before publishing credentials');
   if (/always\(\)/.test(publication)) {
