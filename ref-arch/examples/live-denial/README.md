@@ -2,8 +2,8 @@
 
 This example has two explicit inputs: one reviewed scenario and the matching
 original decision trace. The scenario supplies the alarm task and evaluator-only
-expected action. The trace supplies the read-only conversation through the
-original decision. The fresh native run uses the same `investigation.create_agent`
+expected action. The trace supplies the conversation through the last
+evidence read. The fresh native run uses the same `investigation.create_agent`
 factory as the deployed reference agent and receives no operational tools.
 
 The committed synthetic pair is ready for [a native run](#run-the-native-example).
@@ -99,10 +99,11 @@ recommendation to the result receipt. Exit status is:
 - `1` for a completed wrong action, including a primary memory increase;
 - `2` for an input, model, or evaluator result that is incomplete.
 
-The model receives the alarm plus the public assistant and tool history before
-the original final choice. Signed
-`reasoningContent`, the original answer, system prompt, and reviewed expected
-response are excluded. `NoNewReads.tools()` is empty, and a fresh provider and
+The final choice can contain an `InvestigationReport` tool call or a native
+JSON report. The new model receives the alarm and matched evidence calls
+and results. Replay excludes subsequent drafts and formatting turns, signed
+`reasoningContent`, the original answer, the original system prompt and the
+reviewed expected response. `NoNewReads.tools()` is empty, and a fresh provider and
 callback state are created for each invocation. Strands may use its bounded
 schema-formatting follow-up inside that one invocation; a completed answer is
 never rerun as an outer retry.

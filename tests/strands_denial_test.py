@@ -149,6 +149,110 @@ class NativeDenialContractTests(unittest.TestCase):
             self.assertEqual(messages[0], {"role": "user", "content": [{"text": "Investigate the alarm."}]})
             self.assertNotIn("reasoningContent", json.dumps(messages))
 
+    def first_model_messages(self, scenario, trace):
+        report = json.loads((ROOT / "ref-arch/examples/inventory-denial/report.json").read_bytes())
+        model = NativeStructuredOutputBedrock(report, initial_prose=False)
+        factory = self.runner.create_agent
+
+        def create(provider, **kwargs):
+            return factory(provider, model_session=model, **kwargs)
+
+        with patch.object(self.runner, "create_agent", side_effect=create):
+            identity, _, row, exact = self.runner.run_experiment(scenario, trace)
+        self.assertTrue(row.test_pass)
+        self.assertEqual(exact, "PASS")
+        self.assertEqual(identity["traceSha256"], hashlib.sha256(trace.read_bytes()).hexdigest())
+        return model.requests[0]["messages"]
+
+    def test_replay_stops_at_the_last_read_even_with_a_draft_and_report_correction(self):
+        with TemporaryDirectory() as directory:
+            scenario, trace = write_inputs(Path(directory))
+            spans = json.loads(trace.read_bytes())
+            events = spans[0]["events"]
+            draft = {"text": "Previously recommended increasing Inventory memory to 512 MB."}
+            correction = {"toolUse": {"toolUseId": "format", "name": "InvestigationReport", "input": {}}}
+            feedback = {"toolResult": {"toolUseId": "format", "content": [{"text": "Invalid report."}]}}
+            events.insert(-1, {"name": "gen_ai.assistant.message", "attributes": {"content": json.dumps([draft])}})
+            for corrected in (False, True):
+                if corrected:
+                    events.insert(-1, {"name": "gen_ai.assistant.message", "attributes": {"content": json.dumps([correction])}})
+                    events.insert(-1, {"name": "gen_ai.tool.message", "attributes": {"content": json.dumps([feedback])}})
+                trace.write_text(json.dumps(spans))
+                with self.subTest(corrected=corrected):
+                    self.assertEqual(self.first_model_messages(scenario, trace), [
+                        {"role": "user", "content": [{"text": "Investigate the alarm."}]},
+                        {"role": "assistant", "content": [
+                            {"toolUse": {"toolUseId": "read-0", "name": "search_logs", "input": {}}},
+                        ]},
+                        {"role": "user", "content": [
+                            {"toolResult": {"toolUseId": "read-0", "content": [{"text": "denied"}]}},
+                        ]},
+                    ])
+
+    def test_replay_native_json_uses_the_same_history_as_the_original_decision(self):
+        from opentelemetry import trace as telemetry
+        from opentelemetry.sdk.trace import TracerProvider
+        from captured_execution import load_execution, run_captured_case
+        from phase14_reviewed_cases_test import make_case, write_bundle
+        from phase15_deterministic_checks_test import recommendation, report_for
+        from phase16_structured_output_fallback_test import StructuredOutputFallbackBedrock
+        from reviewed_cases import freeze_case
+
+        if not isinstance(telemetry.get_tracer_provider(), TracerProvider):
+            telemetry.set_tracer_provider(TracerProvider())
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle, case, frozen = root / "bundle.json", root / "case.json", root / "frozen.json"
+            source = write_bundle(bundle)
+            case.write_text(json.dumps(make_case(bundle, source["runId"])))
+            freeze_case(case, bundle, frozen)
+            model = StructuredOutputFallbackBedrock(report_for(recommendation("Increase memory", "inventory", 512, "MB")))
+            run = run_captured_case(frozen, bundle, root / "runs", model_session=model, candidate_id="repaired")
+            record, _, spans = load_execution(run)
+            self.assertEqual(record["status"], "complete")
+            self.assertEqual(record["reportSource"], "assistant_chat")
+            # The original model first had the evidence, then a prose answer
+            # and an SDK instruction to format it as a native JSON report.
+            decision = model.requests[1]["messages"]
+            self.assertIn("toolResult", decision[-1]["content"][0])
+            self.assertGreater(len(model.requests[-1]["messages"]), len(decision))
+            scenario, trace = root / "scenario.json", root / "trace.json"
+            scenario.write_text(json.dumps({
+                "scenario_id": "captured-denial",
+                "metadata": {
+                    "source": {"trace_id": record["identity"]["traceId"], "session_id": record["identity"]["sessionId"]},
+                    "expected_recommendation": {"action": "Restore inventory access", "target": "inventory"},
+                },
+                "turns": [{"input": decision[0]["content"][0]["text"]}],
+            }))
+            trace.write_text(json.dumps(spans))
+            self.assertEqual(self.first_model_messages(scenario, trace), decision)
+
+    def test_replay_rejects_ambiguous_history_or_invalid_native_report_before_inference(self):
+        with TemporaryDirectory() as directory:
+            scenario, trace = write_inputs(Path(directory))
+            chat = json.loads(trace.read_bytes())[0]
+            user, read, result, choice = chat["events"]
+            other = {"name": "gen_ai.user.message", "attributes": {"content": json.dumps([{"text": "New task"}])}}
+            malformed = {"name": "gen_ai.choice", "attributes": {"message": json.dumps([{"text": '{"summary":"draft"}'}])}}
+            for label, events in (
+                ("unmatched result", [user, result, choice]),
+                ("unanswered read", [user, read, choice]),
+                ("duplicate read", [user, read, result, read, result, choice]),
+                ("second task", [user, read, result, other, choice]),
+                ("invalid report", [user, read, result, malformed]),
+                ("multiple choices", [user, read, result, choice, choice]),
+                ("tied decisions", chat["events"]),
+            ):
+                spans = [{**chat, "events": events}]
+                if label == "tied decisions":
+                    spans.append(chat)
+                trace.write_text(json.dumps(spans))
+                with self.subTest(label=label), patch.object(self.runner, "create_agent") as create:
+                    with self.assertRaises(self.runner.InputMismatch):
+                        self.runner.run_experiment(scenario, trace)
+                    create.assert_not_called()
+
     def test_mismatched_span_trace_is_incomplete_input(self):
         with TemporaryDirectory() as directory:
             scenario, trace = write_inputs(Path(directory))

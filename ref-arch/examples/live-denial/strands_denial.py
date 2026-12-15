@@ -2,8 +2,8 @@
 """Run the opening denial decision through the application's native Strands agent.
 
 The case supplies the task and reviewed expectation. The exact original trace
-supplies the conversation through the original final decision; signed private
-reasoning blocks are omitted before replay. At this fixed decision there are no
+supplies the conversation through the last evidence read. Signed reasoning,
+drafts and formatting turns stay out of replay. At this fixed decision there are no
 new reads, so the application constructor receives a provider whose ``tools``
 method returns an empty list.
 
@@ -25,10 +25,13 @@ REFERENCE_ROOT = Path(__file__).resolve().parents[2]
 if str(REFERENCE_ROOT) not in sys.path:
     sys.path.insert(0, str(REFERENCE_ROOT))
 
+from strands.tools.structured_output import DEFAULT_STRUCTURED_OUTPUT_PROMPT
 from strands_evals import Case, Experiment
 from strands_evals.evaluators.deterministic import Equals
 
+from evaluation_telemetry import TelemetryIncomplete, parse_assistant_report
 from investigation import MODEL_ID, RUN_SECONDS, create_agent
+from reviewed_cases import TOOLS
 from score_denial import (
     exact_action_matches,
     native_evaluator_actual_output,
@@ -53,6 +56,13 @@ def native_evaluator_output(actual: Mapping[str, Any]) -> Mapping[str, Any] | No
     return native_evaluator_actual_output(actual)
 
 
+def _tool_calls(blocks: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    calls = [block["toolUse"] for block in blocks if "toolUse" in block]
+    if any(not isinstance(call, Mapping) for call in calls):
+        raise InputMismatch("invalid decision tool call")
+    return calls
+
+
 def select_decision(scenario: Mapping[str, Any], spans: list[Mapping[str, Any]]) -> Mapping[str, Any]:
     """Select and authenticate the final model decision from the exact trace."""
 
@@ -61,49 +71,90 @@ def select_decision(scenario: Mapping[str, Any], spans: list[Mapping[str, Any]])
     chats = [span for span in spans if span["traceId"] == trace_id and span["name"] == "chat"]
     if not chats:
         raise InputMismatch("trace has no chat decision spans")
-    decision = max(chats, key=lambda span: int(span["startTimeUnixNano"]))
+    latest = max(int(span["startTimeUnixNano"]) for span in chats)
+    decisions = [span for span in chats if int(span["startTimeUnixNano"]) == latest]
+    if len(decisions) != 1:
+        raise InputMismatch("final chat decision is ambiguous")
+    decision = decisions[0]
     if decision["attributes"].get("session.id") != source_session_id:
         raise InputMismatch("selected decision chat session does not match the scenario source session")
-    events = decision["events"]
-    choice_events = [event for event in events if event["name"] == "gen_ai.choice"]
+    choice_events = [event for event in decision["events"] if event["name"] == "gen_ai.choice"]
     if len(choice_events) != 1 or not isinstance(choice_events[0]["attributes"].get("message"), str):
         raise InputMismatch("selected decision span must contain one gen_ai.choice event")
-    original_response = json.loads(choice_events[0]["attributes"]["message"])
-    if not isinstance(original_response, list) or not any(
-        isinstance(block, Mapping)
-        and isinstance(block.get("toolUse"), Mapping)
-        and block["toolUse"].get("name") == "InvestigationReport"
-        for block in original_response
-    ):
-        raise InputMismatch("selected decision did not produce the original InvestigationReport")
+    response = json.loads(choice_events[0]["attributes"]["message"])
+    if isinstance(response, list) and not all(isinstance(block, Mapping) for block in response):
+        raise InputMismatch("malformed decision response")
+    calls = _tool_calls(response) if isinstance(response, list) else []
+    if calls:
+        if len(calls) != 1 or calls[0].get("name") != "InvestigationReport":
+            raise InputMismatch("selected decision did not produce the original InvestigationReport")
+    else:
+        try:
+            parse_assistant_report(response)
+        except TelemetryIncomplete as exc:
+            raise InputMismatch("selected decision did not produce the original InvestigationReport") from exc
     return decision
 
 
 def public_decision_messages(case_input: str, events: list[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    """Build the replay conversation while dropping signed reasoning blocks."""
+    """Replay only the alarm and matched evidence reads before report generation."""
 
-    user_messages: list[list[Mapping[str, Any]]] = []
+    alarm = [{"text": case_input}]
     history: list[dict[str, Any]] = []
     signed_blocks_omitted = 0
+    pending: set[str] = set()
+    seen: set[str] = set()
+    formatting = False
     for event in events:
         name = event["name"]
         if name not in {"gen_ai.user.message", "gen_ai.assistant.message", "gen_ai.tool.message"}:
             continue
-        original_content = json.loads(event["attributes"]["content"])
-        if not isinstance(original_content, list) or any(not isinstance(block, Mapping) for block in original_content):
+        blocks = json.loads(event["attributes"]["content"])
+        if not isinstance(blocks, list) or not all(isinstance(block, Mapping) for block in blocks):
             raise InputMismatch("decision message content must be a list of objects")
-        if name == "gen_ai.user.message":
-            user_messages.append(original_content)
+        if not history:
+            if name != "gen_ai.user.message" or blocks != alarm:
+                raise InputMismatch("selected decision trace does not start with the case's alarm")
+            history.append({"role": "user", "content": alarm})
             continue
-        role = "assistant" if name == "gen_ai.assistant.message" else "user"
-        signed_blocks_omitted += sum("reasoningContent" in block for block in original_content)
-        # The signed reasoning block cannot be replayed under a new prompt.
-        content = [block for block in original_content if "reasoningContent" not in block]
-        if content:
+
+        # A prose draft can trigger another Strands turn to format or correct
+        # the report. Neither the draft nor that exchange is evidence.
+        if name == "gen_ai.user.message":
+            if not formatting or blocks != [{"text": DEFAULT_STRUCTURED_OUTPUT_PROMPT}]:
+                raise InputMismatch("unexpected user message in the decision trace")
+            continue
+        content = [block for block in blocks if "reasoningContent" not in block]
+        signed_blocks_omitted += len(blocks) - len(content)
+        if not content:
+            continue
+        if name == "gen_ai.assistant.message":
+            if pending:
+                raise InputMismatch("decision trace is missing tool results")
+            calls = _tool_calls(content)
+            if not calls or (len(calls) == 1 and calls[0].get("name") == "InvestigationReport"):
+                formatting = True
+            elif formatting or any(call.get("name") not in TOOLS for call in calls):
+                raise InputMismatch("unexpected tool call in the evidence history")
+            for call in calls:
+                tool_id = call.get("toolUseId")
+                if not isinstance(tool_id, str) or not tool_id.strip() or tool_id in seen:
+                    raise InputMismatch("missing or duplicate decision tool ID")
+                seen.add(tool_id)
+                pending.add(tool_id)
+            role = "assistant"
+        else:
+            for block in content:
+                result = block.get("toolResult")
+                if set(block) != {"toolResult"} or not isinstance(result, Mapping) or result.get("toolUseId") not in pending:
+                    raise InputMismatch("unmatched decision tool result")
+                pending.remove(result["toolUseId"])
+            role = "user"
+        if not formatting:
             history.append({"role": role, "content": content})
-    if user_messages != [[{"text": case_input}]]:
-        raise InputMismatch("selected decision trace does not contain the case's single alarm message")
-    return ([{"role": "user", "content": [{"text": case_input}]}, *history], signed_blocks_omitted)
+    if pending or len(history) <= 1:
+        raise InputMismatch("decision trace has no complete evidence boundary")
+    return history, signed_blocks_omitted
 
 
 def run_experiment(scenario_path: Path, trace_path: Path):

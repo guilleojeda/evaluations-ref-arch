@@ -67,7 +67,8 @@ The public synthetic input pair is committed as
 `examples/inventory-denial/scenario.json` and
 `examples/inventory-denial/decision-trace.json`. For `public.synthetic.inventory-denial.v1`,
 all spans must match the trace ID. The final chat must match the source
-session ID, as must any other span that includes one. The final `InvestigationReport` marks the decision to replay.
+session ID, as must any other span that includes one. The final chat can
+return an `InvestigationReport` tool call or a native JSON report.
 
 The native example uses the same `create_agent` factory as the runtime and
 captured executor. It receives the alarm and the recorded assistant and tool

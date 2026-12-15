@@ -9,4 +9,4 @@ node --test \
   tests/phase3-inventory-version-preparation.test.mjs \
   tests/phase5-inventory-memory-preparation.test.mjs
 node --test --test-name-pattern="^app " tests/phase3-inventory-denial-infrastructure.test.mjs
-python -m unittest discover -s tests -p 'phase4_release_bindings_test.py' -k app
+uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase4_release_bindings_test.py' -k app

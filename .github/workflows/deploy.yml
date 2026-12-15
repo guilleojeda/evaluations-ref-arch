@@ -126,9 +126,18 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
-      - name: Install locked dependencies
+      - &setup-uv-cached
+        name: Set up uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: '0.13.6'
+          enable-cache: true
+          cache-dependency-glob: ref-arch/uv.lock
+      - &install-locked-deps
+        name: Install locked dependencies
         run: |
           npm ci
+          uv sync --project ref-arch --locked
       - name: Run the selected component verification
         run: npm run verify:${{ matrix.component }}
       - name: Verify component routing
@@ -162,17 +171,8 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - *setup-node
       - *setup-python
-      - &setup-uv-cached
-        name: Set up uv
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
-        with:
-          version: '0.13.6'
-          enable-cache: true
-          cache-dependency-glob: ref-arch/uv.lock
-      - name: Install locked dependencies
-        run: |
-          npm ci
-          uv sync --project ref-arch --locked
+      - *setup-uv-cached
+      - *install-locked-deps
       - name: Run the agent component verification
         run: npm run verify:agent
       - name: Run the locked native ARM64 smoke command
@@ -219,10 +219,7 @@ jobs:
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: '0.13.6'
-      - name: Install locked dependencies
-        run: |
-          npm ci
-          uv sync --project ref-arch --locked
+      - *install-locked-deps
       - name: Run the presenter verification
         run: npm run verify:presenter
 

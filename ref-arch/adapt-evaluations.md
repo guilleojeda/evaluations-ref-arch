@@ -59,8 +59,8 @@ recorded conversation together. The user message in the trace must match
 
 - `metadata.source.trace_id` and `metadata.source.session_id` identify the
   source decision. All spans must belong to the trace. The final chat must
-  match the session and contain a single `gen_ai.choice` event with
-  `InvestigationReport`.
+  match the session and contain one `gen_ai.choice` event with either an
+  `InvestigationReport` tool call or a JSON report matching the same schema.
 - `metadata.expected_recommendation` is the structured action used by Strands
   and the exact action check. To represent recovery, use
   `{"action":"Other","target":null,"unit":null}`. The candidate must explain
@@ -71,9 +71,10 @@ recorded conversation together. The user message in the trace must match
   access to CloudWatch.
 
 Keep the original final choice in the trace for selecting the decision.
-The fresh model receives the task and the history through the last tool
-response. It never receives the old choice, signed reasoning or expected
-answer.
+Pair each evidence tool call with its result using `toolUseId`. The fresh
+model receives the task and conversation through the last evidence result.
+Replay excludes signed reasoning, later drafts, formatting requests, the
+original report and the expected answer.
 
 ## Run the native decision
 
