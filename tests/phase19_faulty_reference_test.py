@@ -306,19 +306,6 @@ class NativeCloudFormation:
         if self.adapter_code_sha is not None:
             outputs.append({"OutputKey": "AlarmAdapterCodeSha256", "OutputValue": self.adapter_code_sha})
         outputs.extend(copy.deepcopy(self.extra_outputs))
-        return {"Stacks": [{"Outputs": outputs}]}
-
-
-class NativePreflightCloudFormation(NativeCloudFormation):
-    def __init__(self, adapter_code_sha: str | None = None, extra_outputs: list[dict[str, str]] | None = None):
-        super().__init__(adapter_code_sha, extra_outputs)
-
-    def describe_stacks(self, **request: object) -> dict[str, object]:
-        self.calls.append(("describe_stacks", copy.deepcopy(request)))
-        outputs: list[dict[str, str]] = [{"OutputKey": "RuntimeId", "OutputValue": RUNTIME_ID}]
-        if self.adapter_code_sha is not None:
-            outputs.append({"OutputKey": "AlarmAdapterCodeSha256", "OutputValue": self.adapter_code_sha})
-        outputs.extend(copy.deepcopy(self.extra_outputs))
         return {"Stacks": [{
             "StackId": f"arn:aws:cloudformation:{REGION}:{ACCOUNT}:stack/IncidentTriageDemoAgent/id",
             "StackStatus": "UPDATE_COMPLETE",
@@ -329,7 +316,6 @@ class NativePreflightCloudFormation(NativeCloudFormation):
         self.calls.append(("list_stack_resources", copy.deepcopy(request)))
         return {"StackResourceSummaries": [
             {"LogicalResourceId": "Runtime", "PhysicalResourceId": RUNTIME_ID, "ResourceType": "AWS::BedrockAgentCore::Runtime"},
-            {"LogicalResourceId": "FaultyEndpoint", "PhysicalResourceId": RUNTIME_ARN + "/runtime-endpoint/faulty", "ResourceType": "AWS::BedrockAgentCore::RuntimeEndpoint"},
         ]}
 
 
@@ -591,7 +577,50 @@ class FaultyReferenceAcceptance(unittest.TestCase):
         with self.assertRaises(ValueError):
             module._validate_archive(tampered, descriptor, self.source_bytes, self.manifest_bytes, lock_bytes)
 
-    def test_full_preflight_is_read_only_and_checks_live_scope_rollback_and_adapter(self):
+    def test_stack_owned_endpoint_blocks_preflight_and_setup_before_mutation(self):
+        module = self._load()
+        control, adapter, controller = self._native(historical=True, endpoint_present=True)
+        session = NativeSession(self.s3, control, adapter, controller, self.cloudformation)
+        session.clients["sts"] = NativeSTS()
+        pages = [
+            {**self.cloudformation.list_stack_resources(), "NextToken": "next"},
+            {"StackResourceSummaries": [{
+                "LogicalResourceId": "FaultyEndpoint",
+                "PhysicalResourceId": RUNTIME_ARN + "/runtime-endpoint/faulty",
+                "ResourceType": "AWS::BedrockAgentCore::RuntimeEndpoint",
+            }]},
+        ]
+        for operation in (module.preflight_faulty_reference, module.setup_faulty_reference):
+            with self.subTest(operation=operation.__name__), patch.object(
+                self.cloudformation, "list_stack_resources", side_effect=pages
+            ):
+                with self.assertRaisesRegex(RuntimeError, "must not own a RuntimeEndpoint"):
+                    operation(session)
+        self.assertFalse(control.runtime_updates)
+        self.assertFalse(control.endpoint_creates)
+        self.assertFalse(control.endpoint_updates)
+        self.assertFalse(adapter.updates)
+        self.assertFalse(controller.items)
+
+    def test_fresh_reference_preflight_reports_missing_endpoint_without_creating_it(self):
+        module = self._load()
+        control, adapter, controller = self._native(endpoint_present=False)
+        adapter.config["Environment"]["Variables"] = {
+            "AGENT_RUNTIME_ARN": RUNTIME_ARN,
+            "AGENT_ALARM_ARN": ALARM_ARN,
+            "AGENT_SELECTION_TABLE": self.descriptor["controller"]["tableName"],
+        }
+        session = NativeSession(self.s3, control, adapter, controller, self.cloudformation)
+        session.clients["sts"] = NativeSTS()
+        result = module.preflight_faulty_reference(session)
+        self.assertEqual("missing_endpoint", result["status"])
+        self.assertFalse(result["endpoint"]["present"])
+        self.assertFalse(control.runtime_updates)
+        self.assertFalse(control.endpoint_creates)
+        self.assertFalse(adapter.updates)
+        self.assertFalse(controller.items)
+
+    def test_full_preflight_is_read_only_and_checks_live_scope_and_adapter(self):
         module = self._load()
         control, adapter, controller = self._native(historical=True, endpoint_present=True)
         adapter.environment = {
@@ -603,12 +632,12 @@ class FaultyReferenceAcceptance(unittest.TestCase):
             "AGENT_ARTIFACT_SHA256": sha256(self.archive_bytes),
         }
         adapter.config["Environment"] = {"Variables": copy.deepcopy(adapter.environment)}
-        preflight_session = NativeSession(self.s3, control, adapter, controller, NativePreflightCloudFormation())
+        preflight_session = NativeSession(self.s3, control, adapter, controller, NativeCloudFormation())
         preflight_session.clients["sts"] = NativeSTS()
         result = module.preflight_faulty_reference(preflight_session)
         self.assertEqual("ready", result["status"])
-        self.assertTrue(result["trustedRollback"]["eligible"])
-        self.assertEqual("7", result["trustedRollback"]["runtimeVersion"])
+        self.assertEqual("7", result["runtime"]["version"])
+        self.assertEqual("7", result["endpoint"]["version"])
         self.assertEqual("b" * 64, result["adapter"]["codeSha256"])
         self.assertEqual("descriptor", result["adapter"]["expectedCodeSource"])
         self.assertFalse(control.runtime_updates)
@@ -630,7 +659,7 @@ class FaultyReferenceAcceptance(unittest.TestCase):
             "AGENT_ARTIFACT_SHA256": sha256(self.archive_bytes),
         }
         adapter.config["Environment"] = {"Variables": copy.deepcopy(adapter.environment)}
-        preflight_session = NativeSession(self.s3, control, adapter, controller, NativePreflightCloudFormation(deployed_adapter_sha))
+        preflight_session = NativeSession(self.s3, control, adapter, controller, NativeCloudFormation(deployed_adapter_sha))
         preflight_session.clients["sts"] = NativeSTS()
         result = module.preflight_faulty_reference(preflight_session)
         self.assertEqual("ready", result["status"])
@@ -650,7 +679,7 @@ class FaultyReferenceAcceptance(unittest.TestCase):
             "AGENT_ARTIFACT_SHA256": sha256(self.archive_bytes),
         }
         adapter.config["Environment"] = {"Variables": copy.deepcopy(adapter.environment)}
-        preflight_session = NativeSession(self.s3, control, adapter, controller, NativePreflightCloudFormation("c" * 64))
+        preflight_session = NativeSession(self.s3, control, adapter, controller, NativeCloudFormation("c" * 64))
         preflight_session.clients["sts"] = NativeSTS()
         with self.assertRaisesRegex(RuntimeError, "code"):
             module.preflight_faulty_reference(preflight_session)
@@ -675,7 +704,7 @@ class FaultyReferenceAcceptance(unittest.TestCase):
             {"OutputKey": "PublishedArtifactSha256", "OutputValue": ""},
         ])
         module = self._load()
-        self.assertEqual({"RuntimeId": RUNTIME_ID}, module._stack_outputs(self.cloudformation, module.STACK_NAME))
+        self.assertEqual({"RuntimeId": RUNTIME_ID}, module._reference_stack(self.cloudformation)[0])
         self._call_operation(module, control, adapter, controller)
         self.assertEqual("reference", controller.items[PUBLICATION_PK]["status"]["S"])
 
@@ -692,14 +721,11 @@ class FaultyReferenceAcceptance(unittest.TestCase):
             "AGENT_ARTIFACT_SHA256": sha256(self.archive_bytes),
         }
         adapter.config["Environment"] = {"Variables": copy.deepcopy(adapter.environment)}
-        preflight_session = NativeSession(self.s3, control, adapter, controller, NativePreflightCloudFormation())
+        preflight_session = NativeSession(self.s3, control, adapter, controller, NativeCloudFormation())
         preflight_session.clients["sts"] = NativeSTS()
         result = module.preflight_faulty_reference(preflight_session)
         self.assertEqual("partial", result["status"])
-        self.assertFalse(result["trustedRollback"]["eligible"])
         self.assertEqual({"endpointVersion": "10", "adapterVersion": "7", "adapterRuntimeArn": RUNTIME_ARN, "adapterRuntimeStatus": "READY", "needsAdapterUpdate": True}, result["partialBinding"])
-        with self.assertRaises(RuntimeError):
-            module.preflight_faulty_reference(preflight_session, require_rollback=True)
         self.assertFalse(control.runtime_updates)
         self.assertFalse(control.endpoint_updates)
         self.assertFalse(adapter.updates)

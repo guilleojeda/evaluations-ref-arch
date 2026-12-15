@@ -33,7 +33,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import boto3
 from botocore.exceptions import ClientError
@@ -43,7 +43,7 @@ from phase15_deterministic_checks_test import recommendation, report_for
 from phase16_baseline_test import EVALUATOR_ID, MODEL_ID, ScriptedBedrock
 
 import evaluate_case
-from agentcore_evaluation import evaluator_config
+from agentcore_evaluation import case_assertions, evaluator_config
 from reviewed_cases import freeze_case
 
 
@@ -116,14 +116,14 @@ def _child_run_experiment_process(suite, output_root, evaluator, entered, releas
     cases = []
     for label, action in (
         ("denial", recommendation("Increase memory", "inventory", 512, "MB")),
-        ("capacity", recommendation("Increase memory", "inventory", 512, "MB")),
+        ("second-denial", recommendation("Increase memory", "inventory", 512, "MB")),
     ):
         case_path = suite_path.parent / "cases" / f"{label}.frozen.json"
         case = json.loads(case_path.read_bytes()).get("case")
         cases.append(RecordingBedrock(report_for(action), case["task"], reads=({"resource": "inventory"},)))
     cases[1] = BlockingBedrock(
         report_for(recommendation("Increase memory", "inventory", 512, "MB")),
-        json.loads((suite_path.parent / "cases/capacity.frozen.json").read_bytes())["case"]["task"],
+        json.loads((suite_path.parent / "cases/second-denial.frozen.json").read_bytes())["case"]["task"],
         entered,
         release,
     )
@@ -146,7 +146,7 @@ def _child_blocking_judge_process(suite, output_root, evaluator, entered, releas
     module = importlib.import_module("development_experiment")
     suite_path = Path(suite)
     clients = []
-    for label in ("denial", "capacity"):
+    for label in ("denial", "second-denial"):
         case = json.loads((suite_path.parent / "cases" / f"{label}.frozen.json").read_bytes())["case"]
         clients.append(RecordingBedrock(report_for(recommendation("Increase memory", "inventory", 512, "MB")), case["task"], reads=({"resource": "inventory"},)))
     aws = FakeAWS(output_root)
@@ -327,8 +327,7 @@ class BlockingEvaluate(FakeEvaluate):
 
 
 class FakeControl:
-    def __init__(self, *, mode="single", error_code=None):
-        self.mode = mode
+    def __init__(self, *, error_code=None):
         self.error_code = error_code
         self.calls = []
 
@@ -339,7 +338,7 @@ class FakeControl:
                 {"Error": {"Code": self.error_code, "Message": "phase18 scripted evaluator configuration failure"}},
                 "GetEvaluator",
             )
-        config = evaluator_config(MODEL_ID, self.mode)
+        config = evaluator_config()
         return {
             "evaluatorId": EVALUATOR_ID,
             "evaluatorArn": f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:evaluator/{EVALUATOR_ID}",
@@ -397,12 +396,11 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         self.suite = self.root / "suite.json"
         self.source_workspaces = {}
         self.case_paths = {}
-        for label in ("denial", "capacity"):
+        for label in ("denial", "second-denial"):
             case = make_case(self.bundle, self.origin["runId"])
             case["caseId"] = f"phase18.synthetic-{label}"
-            if label == "capacity":
-                case["task"]["symptoms"] = ["Inventory throttling increased during a finite catalog surge."]
-                case["expectations"]["diagnosis"] = "Inventory capacity was insufficient for the observed surge."
+            if label == "second-denial":
+                case["task"]["symptoms"] = ["A second checkout attempt failed after the Inventory lookup was denied."]
             source = self.cases_dir / f"{label}.json"
             source.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
             frozen = self.cases_dir / f"{label}.frozen.json"
@@ -412,12 +410,12 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
             "schemaVersion": 1,
             "cases": [
                 {"case": "cases/denial.frozen.json", "bundle": "capture.json"},
-                {"case": "cases/capacity.frozen.json", "bundle": "capture.json"},
+                {"case": "cases/second-denial.frozen.json", "bundle": "capture.json"},
             ],
         }
         self.suite.write_text(json.dumps(self.suite_data, indent=2) + "\n", encoding="utf-8")
         self.evaluator = self.root / "evaluator.json"
-        config = evaluator_config(MODEL_ID, "single")
+        config = evaluator_config()
         self.evaluator.write_text(json.dumps({
             "evaluatorId": EVALUATOR_ID,
             "evaluatorArn": f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:evaluator/{EVALUATOR_ID}",
@@ -566,7 +564,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
     def _clients(self, candidate, *, after_first=None, reports=None, reads_by_label=None, observe_env=None):
         reports = reports or {}
         clients = []
-        for label in ("denial", "capacity"):
+        for label in ("denial", "second-denial"):
             action = (
                 recommendation("Restore inventory access", "inventory", "75", "version")
                 if candidate == "repaired"
@@ -667,6 +665,126 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
                     result = module.run_experiment(**kwargs)
         return Path(result), clients, aws
 
+    def test_default_provisioning_feeds_the_repaired_experiment(self):
+        args = ["provision", "--model", MODEL_ID]
+        output = StringIO()
+        with patch.object(evaluate_case, "_aws") as session, patch.object(
+            sys, "argv", ["evaluate_case.py", *args]
+        ), redirect_stdout(output):
+            control = session.return_value.client.return_value
+            control.get_paginator.return_value.paginate.return_value = [{"evaluators": []}]
+            control.create_evaluator.return_value = {"evaluatorId": EVALUATOR_ID}
+            control.get_evaluator.side_effect = FakeControl().get_evaluator
+            self.assertEqual(evaluate_case.main(), 0, output.getvalue())
+        self.assertEqual(control.create_evaluator.call_args.kwargs["evaluatorConfig"], evaluator_config())
+        self.evaluator.write_text(output.getvalue(), encoding="utf-8")
+        experiment, _, aws = self.run_experiment(candidate="repaired", selected=["phase18.synthetic-denial"])
+        self.assertEqual(self._read_record(experiment)["status"], "complete")
+        self.assertEqual(len(aws.evaluate.calls), 1)
+
+    def test_retired_judge_cannot_be_provisioned(self):
+        for args in (["--rubric", "multi"], ["--model", "us.anthropic.claude-sonnet-4-6"]):
+            with self.subTest(args=args), patch.object(evaluate_case, "_aws") as aws, patch.object(
+                sys, "argv", ["evaluate_case.py", "provision", *args]
+            ), patch.object(sys, "stderr", StringIO()), self.assertRaises(SystemExit) as error:
+                evaluate_case.main()
+            self.assertEqual(error.exception.code, 2)
+            aws.assert_not_called()
+
+    def _calibration_control(self, run):
+        record, loaded, spans = evaluate_case.load_execution(run)
+        return {
+            "kind": "calibration_control", "id": "late-citation", "group": "development",
+            "provenance": {"executionId": record["identity"]["executionId"]},
+            "sessionId": record["identity"]["sessionId"], "traceId": record["identity"]["traceId"],
+            "sessionSpans": spans, "assertions": case_assertions(loaded),
+            "expected": {"verdict": "fail", "reason": "Private reviewer note on the cited evidence."},
+        }
+
+    def test_calibration_uses_the_scoring_request_and_keeps_the_human_answer_private(self):
+        run = self._source_run()
+        code, scored, scoring = self.rescore_saved_execution(run, self.root / "source-runs")
+        self.assertEqual(code, 0, scored)
+        self.assertEqual(len(scoring.evaluate.calls), 1)
+        control = self._calibration_control(run)
+        source = self.root / "control.json"
+        results = self.root / "calibration"
+        for expected, label, code, agreement in (
+            ("pass", "pass", 0, True), ("fail", "fail", 0, True),
+            ("fail", "pass", 1, False), ("pass", "fail", 1, False),
+            ("fail", "invalid", 2, None),
+        ):
+            with self.subTest(expected=expected, label=label):
+                control["expected"]["verdict"] = expected
+                source.write_text(json.dumps(control))
+                aws = FakeAWS(results, label=label)
+                with patch.object(boto3, "Session", side_effect=aws.session_factory):
+                    actual_code, result = self.invoke(
+                        evaluate_case, "calibrate", "--control", source,
+                        "--evaluator", self.evaluator, "--output-root", results,
+                    )
+                self.assertEqual(actual_code, code, result)
+                self.assertEqual(aws.evaluate.calls, scoring.evaluate.calls)
+                self.assertNotIn(control["expected"]["reason"], json.dumps(aws.evaluate.calls))
+                self.assertEqual(result["expected"], control["expected"])
+                self.assertIs(result["matchesExpected"], agreement)
+                self.assertEqual(result["evaluator"], scored["evaluator"])
+                finding = result["semantic"]["findings"]["semantic_quality"]
+                self.assertEqual(finding["verdict"], None if agreement is None else label)
+                receipt = results / result["scoringAttemptId"] / "result.json"
+                with patch.object(boto3, "Session", side_effect=AssertionError("show contacted AWS")):
+                    self.assertEqual(self.invoke(evaluate_case, "show", "--receipt", receipt), (0, result))
+
+    def test_calibration_cannot_agree_on_a_failed_or_changed_evaluator(self):
+        source = self.root / "control.json"
+        source.write_text(json.dumps(self._calibration_control(self._source_run())))
+        for failure in ("transport", "drift"):
+            aws = FakeAWS(self.root, label="fail", error_code="ThrottlingException" if failure == "transport" else None)
+            if failure == "drift":
+                live = aws.control.get_evaluator()
+                aws.control.get_evaluator = Mock(side_effect=[live, {**live, "evaluatorConfig": {}}])
+            with self.subTest(failure=failure), patch.object(boto3, "Session", side_effect=aws.session_factory):
+                code, result = self.invoke(
+                    evaluate_case, "calibrate", "--control", source, "--evaluator", self.evaluator,
+                    "--output-root", self.root / "calibration",
+                )
+                self.assertEqual(len(aws.evaluate.calls), 1)
+                self.assertEqual(code, 2)
+                self.assertIsNone(result["matchesExpected"])
+                self.assertIn(result["status"], {"incomplete", "error"})
+
+    def test_retired_or_unpinned_evaluators_are_rejected_before_scoring_or_calibration(self):
+        run = self._source_run()
+        source = self.root / "control.json"
+        source.write_text(json.dumps(self._calibration_control(run)))
+        pin = json.loads(self.evaluator.read_bytes())
+        for change in ({"evaluatorMode": "multi"}, {"evaluatorMode": None},
+                       {"judgeModelId": "us.anthropic.claude-sonnet-4-6"}, {"configSha256": "0" * 64}):
+            descriptor = {**pin, **change}
+            if descriptor["evaluatorMode"] is None:
+                del descriptor["evaluatorMode"]
+            self.evaluator.write_text(json.dumps(descriptor))
+            with self.subTest(change=change), patch.object(boto3, "Session") as session:
+                for args in (["score", "--run", run],
+                             ["calibrate", "--control", source, "--output-root", self.root / "controls"]):
+                    code, result = self.invoke(evaluate_case, *args, "--evaluator", self.evaluator)
+                    self.assertEqual(code, 2, result)
+                with self.assertRaisesRegex(ValueError, "evaluator"):
+                    self.product().run_experiment(self.suite, self.runs, candidate_id="repaired", evaluator_path=self.evaluator)
+                session.assert_not_called()
+
+    def test_calibration_requires_one_reviewed_verdict_with_a_reason(self):
+        control = self._calibration_control(self._source_run())
+        source = self.root / "control.json"
+        for expected in ({"diagnosis_support": control["expected"], "evidence_grounding": control["expected"]},
+                         {"verdict": "pass", "reason": " "}, {"verdict": "unknown", "reason": "missing data"}):
+            source.write_text(json.dumps({**control, "expected": expected}))
+            with self.subTest(expected=expected), patch.object(boto3, "Session") as session:
+                code, result = self.invoke(evaluate_case, "calibrate", "--control", source,
+                                           "--evaluator", self.evaluator, "--output-root", self.root / "controls")
+                self.assertEqual(code, 2, result)
+                session.assert_not_called()
+
     def test_phase17_saved_spans_round_trip_through_real_cloudwatch_session_fixture(self):
         # This contract check is intentionally independent of the missing
         # Phase 18 module: it proves the transport substitute emits the exact
@@ -756,7 +874,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
                 self.assertEqual(calls, [], "focus validation must finish before model construction/inference")
 
     def test_selected_cases_run_sequentially_once_and_snapshot_all_inputs_before_first_model_call(self):
-        original_case = self._case("capacity")
+        original_case = self._case("second-denial")
         original_bundle = self.bundle.read_bytes()
         original_suite = self.suite.read_bytes()
         original_evaluator = self.evaluator.read_bytes()
@@ -766,7 +884,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         mutated["review"]["coverageJustification"] = "mutated after the first model call"
 
         def mutate_later_case():
-            self.case_paths["capacity"].write_text(json.dumps(mutated), encoding="utf-8")
+            self.case_paths["second-denial"].write_text(json.dumps(mutated), encoding="utf-8")
             bundle = json.loads(self.bundle.read_bytes())
             bundle["origin"]["runId"] = "phase18-late-bundle-edit"
             self.bundle.write_text(json.dumps(bundle), encoding="utf-8")
@@ -816,7 +934,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         entered = threading.Event()
         release = threading.Event()
         first_case = self._case("denial")
-        second_case = self._case("capacity")
+        second_case = self._case("second-denial")
         first = BlockingFirstBedrock(
             report_for(recommendation("Increase memory", "inventory", 512, "MB")),
             first_case["task"],
@@ -881,7 +999,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         import captured_execution
 
         module = self.product()
-        later_case = self._case("capacity")
+        later_case = self._case("second-denial")
         later_client = RecordingBedrock(
             report_for(recommendation("Increase memory", "inventory", 512, "MB")),
             later_case["task"],
@@ -906,7 +1024,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         self.assertEqual(rows[0]["caseId"], "phase18.synthetic-denial")
         self.assertIn(rows[0]["status"], {"incomplete", "error", "failed"})
         self.assertNotIn("semantic", rows[0])
-        self.assertEqual(rows[1]["caseId"], "phase18.synthetic-capacity")
+        self.assertEqual(rows[1]["caseId"], "phase18.synthetic-second-denial")
         self.assertEqual(rows[1]["status"], "complete")
 
     def test_pre_execution_deadlock_finishes_native_experiment_incomplete_with_private_diagnostic(self):
@@ -1033,7 +1151,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         self.assertEqual(rows[0]["caseId"], "phase18.synthetic-denial")
         self.assertEqual(rows[0]["executionId"], first_execution_id)
         self.assertIn("report", rows[0])
-        self.assertEqual(rows[1]["caseId"], "phase18.synthetic-capacity")
+        self.assertEqual(rows[1]["caseId"], "phase18.synthetic-second-denial")
         self.assertNotEqual(rows[1].get("status"), "complete")
         self.assertIsNone(rows[1].get("report"))
         rendered = json.dumps(shown).lower()
@@ -1415,7 +1533,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         self.assertTrue(all(client.requests for client in clients))
         self.assertEqual(len(aws.evaluate.calls), 2)
         experiment = returned[0]
-        self.assertEqual({row["caseId"] for row in self._read_record(experiment)["cases"]}, {"phase18.synthetic-denial", "phase18.synthetic-capacity"})
+        self.assertEqual({row["caseId"] for row in self._read_record(experiment)["cases"]}, {"phase18.synthetic-denial", "phase18.synthetic-second-denial"})
         report = EvaluationReport.from_file(str(self._native_report_path(experiment)))
         self.assertIsInstance(report, EvaluationReport)
         self.assertIn("phase18.synthetic-denial", json.dumps(self._read_record(experiment)))
@@ -1561,7 +1679,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         self.assertEqual(missing_record["usage"]["semantic"], {"inputTokens": None, "outputTokens": None, "totalTokens": None})
 
     def test_all_deterministic_pass_with_complete_advisory_is_review_required_not_release_pass(self):
-        repaired = {label: recommendation("Restore inventory access", "inventory", "75", "version") for label in ("denial", "capacity")}
+        repaired = {label: recommendation("Restore inventory access", "inventory", "75", "version") for label in ("denial", "second-denial")}
         for label in ("pass", "fail"):
             with self.subTest(label=label):
                 experiment, _clients, _aws = self.run_experiment(candidate="repaired", reports=repaired, label=label)
@@ -1736,7 +1854,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         candidate_rows = self._rows(candidate_record)
         baseline_map = {row["caseId"]: row["scoringAttemptId"] for row in baseline_rows}
         candidate_map = {row["caseId"]: row["scoringAttemptId"] for row in candidate_rows}
-        self.assertEqual(set(baseline_map), {"phase18.synthetic-denial", "phase18.synthetic-capacity"})
+        self.assertEqual(set(baseline_map), {"phase18.synthetic-denial", "phase18.synthetic-second-denial"})
         self.assertEqual(set(candidate_map), set(baseline_map))
         self.assertTrue(all(isinstance(value, str) and value for value in baseline_map.values()))
         self.assertTrue(all(isinstance(value, str) and value for value in candidate_map.values()))

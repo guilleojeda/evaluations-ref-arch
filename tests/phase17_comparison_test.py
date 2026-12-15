@@ -82,7 +82,7 @@ class OfflineComparisonAcceptance(unittest.TestCase):
 
     def score(self, run, *, evaluator_id=EVALUATOR_ID, label="pass", explanation="Matching saved session.", observe=None):
         record, _, spans = captured_execution.load_execution(run)
-        config = evaluator_config(MODEL_ID, "single")
+        config = evaluator_config()
         arn = f"arn:aws:bedrock-agentcore:{evaluate_case.REGION}:{evaluate_case.ACCOUNT}:evaluator/{evaluator_id}"
         pin = self.root / f"{evaluator_id}.json"
         pin.write_text(json.dumps({
@@ -126,6 +126,60 @@ class OfflineComparisonAcceptance(unittest.TestCase):
     def compare(self, baseline, candidate, *options):
         with patch.object(evaluate_case.boto3, "Session", side_effect=AssertionError("comparison opened AWS")):
             return self.invoke("compare", "--baseline", baseline, "--candidate", candidate, *options)
+
+    def test_show_preserves_old_findings_and_new_scores_without_rejudging(self):
+        run = self.run_candidate()
+        current = self.score(run)
+        old_findings = {
+            "diagnosis_support": {"status": "complete", "verdict": "pass", "explanation": "Supported diagnosis."},
+            "evidence_grounding": {"status": "complete", "verdict": "fail", "explanation": "Late observation."},
+        }
+        with patch.object(evaluate_case.boto3, "Session", side_effect=AssertionError("show opened AWS")):
+            for old_id, mode in (("implicit", {}), ("explicit", {"evaluatorMode": "multi"})):
+                receipt = run / "scores" / old_id / "result.json"
+                receipt.parent.mkdir()
+                saved = {
+                    "status": "complete", "kind": "captured_execution_score", "scoringAttemptId": old_id,
+                    "evaluator": {"evaluatorId": "old", **mode},
+                    "semantic": {"status": "complete", "findings": old_findings},
+                }
+                raw = json.dumps(saved).encode()
+                receipt.write_bytes(raw)
+                self.assertEqual(self.invoke("show", "--receipt", receipt), (0, saved))
+                self.assertEqual(receipt.read_bytes(), raw)
+            code, output = self.invoke("show", "--run", run)
+        self.assertEqual(code, 0)
+        attempts = {item["scoringAttemptId"]: item for item in output["scoringAttempts"]}
+        self.assertEqual(set(attempts), {"implicit", "explicit", current})
+        for old_id in ("implicit", "explicit"):
+            self.assertEqual(attempts[old_id]["semantic"]["findings"], old_findings)
+        self.assertEqual(set(attempts[current]["semantic"]["findings"]), {"semantic_quality"})
+
+    def test_show_keeps_historical_calibration_labels_and_reasons(self):
+        path = self.root / "result.json"
+        expected = {
+            "diagnosis_support": {"verdict": "pass", "reason": "Denial confirmed."},
+            "evidence_grounding": {"verdict": "fail", "reason": "Citation after cutoff."},
+        }
+        findings = {
+            name: {"verdict": item["verdict"], "explanation": item["reason"]}
+            for name, item in expected.items()
+        }
+        raw = json.dumps({
+            "kind": "calibration_control", "controlId": "late", "scoringAttemptId": "old",
+            "status": "complete", "control": {"expected": expected, "sessionSpans": ["private"]},
+            "semantic": {"status": "complete", "mode": "multi", "findings": findings},
+        }).encode()
+        path.write_bytes(raw)
+        with patch.object(evaluate_case.boto3, "Session", side_effect=AssertionError("show opened AWS")):
+            code, shown = self.invoke("show", "--receipt", path)
+            self.assertEqual(self.invoke("show", "--receipt", self.frozen)[0], 2)
+        self.assertEqual(code, 0)
+        self.assertEqual(shown["expected"], expected)
+        self.assertEqual(shown["semantic"]["findings"], findings)
+        self.assertNotIn("matchesExpected", shown)
+        self.assertNotIn("control", shown)
+        self.assertEqual(path.read_bytes(), raw)
 
     def test_show_reports_waiting_and_scoring_on_the_same_attempt(self):
         run = self.run_candidate()

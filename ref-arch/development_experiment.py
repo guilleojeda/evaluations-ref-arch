@@ -1,9 +1,7 @@
 """Run the native Strands development experiment for reviewed cases.
 
-The module is intentionally a thin driver around the Phase 17 captured
-executor, AgentCore scorer and offline comparator.  Strands owns task and
-evaluator dispatch; this module owns immutable experiment snapshots and the
-development-only policy view.
+Strands dispatches the cases and evaluators. This module saves each run,
+scores it with AgentCore and compares the results with the baseline.
 """
 
 from __future__ import annotations
@@ -89,9 +87,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def _read_json(path: Path, label: str) -> Any:
+def _read_json(source: Path | bytes, label: str) -> Any:
     try:
-        return json.loads(path.read_bytes(), parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
+        raw = source.read_bytes() if isinstance(source, Path) else source
+        return json.loads(raw, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
         raise ValueError(f"{label} is not valid UTF-8 JSON") from exc
 
@@ -449,7 +448,7 @@ def _verify_prompt_snapshot(source: Mapping[str, bytes], identity: Mapping[str, 
 
 
 def _source_run_snapshot(source_run: Path) -> tuple[dict[str, bytes], dict[str, bytes], dict[str, Any]]:
-    """Authenticate a complete or still-owned Phase17 execution snapshot."""
+    """Authenticate a completed execution or one owned by this experiment."""
 
     if source_run.is_symlink() or not source_run.is_dir():
         raise ValueError("source run is unavailable")
@@ -535,7 +534,7 @@ def _blank_native_publisher():
 
 
 def _ensure_tracer_provider() -> None:
-    """Provide the same local SDK tracer boundary used by Phase17 tests."""
+    """Use a local tracer when the caller has not configured an SDK provider."""
 
     from opentelemetry import trace
     from opentelemetry.sdk.trace import TracerProvider
@@ -678,7 +677,7 @@ def _frozen_tooling_scope(directory: Path):
 def _snapshot_experiment(
     suite_path: Path,
     selected: Sequence[Mapping[str, Any]],
-    evaluator_path: Path,
+    evaluator_raw: bytes,
     output_root: Path,
     candidate_id: str,
     source_directory: Path | None,
@@ -711,7 +710,6 @@ def _snapshot_experiment(
         for name in TOOLING_FILES:
             tooling[f"agent/{name}"] = (AGENT_DIRECTORY / name).read_bytes()
         suite_raw = suite_path.read_bytes()
-        evaluator_raw = evaluator_path.read_bytes()
         inputs_root = experiment_dir / "inputs"
         for item in selected:
             _copy_file(item["casePath"], inputs_root / "cases" / f"{item['caseId']}.frozen.json")
@@ -787,21 +785,6 @@ def _snapshot_experiment(
     except BaseException:
         captured_execution.release_operation_lock(operation_lock)
         raise
-
-
-def _render_row(directory: Path, row: Mapping[str, Any]) -> dict[str, Any]:
-    result = dict(row)
-    execution_id = result.get("executionId")
-    if isinstance(execution_id, str):
-        execution_dir = directory / "executions" / execution_id
-        if execution_dir.is_dir():
-            try:
-                record, _case, _spans = load_execution(execution_dir)
-                result.setdefault("report", record.get("report"))
-                result.setdefault("execution", {key: record.get(key) for key in ("status", "identity", "deterministic", "usage")})
-            except Exception as exc:
-                result.setdefault("executionError", f"{type(exc).__name__}: {exc}")
-    return result
 
 
 def _authenticated_rows(directory: Path, record: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
@@ -1131,34 +1114,23 @@ def run_experiment(
     evaluator = Path(evaluator_path).resolve()
     if _snapshot_bundle is None:
         selected = _read_suite(suite, selected_cases)
-        # Read and validate the evaluator before any model/client construction.
+        from evaluate_case import validate_evaluator
+
+        # Freeze the exact descriptor checked before any model call.
         evaluator_raw = evaluator.read_bytes()
-        evaluator_descriptor = _read_json(evaluator, "evaluator descriptor")
-        required_evaluator_fields = ("evaluatorId", "evaluatorArn", "judgeModelId", "configSha256")
-        if (
-            not isinstance(evaluator_descriptor, Mapping)
-            or not all(
-                isinstance(evaluator_descriptor.get(key), str)
-                and evaluator_descriptor[key].strip()
-                for key in required_evaluator_fields
-            )
-            or evaluator_descriptor.get("evaluatorMode") != "single"
-            or evaluator_descriptor.get("judgeModelId") != MODEL_ID
-        ):
-            raise ValueError("evaluator descriptor must pin the single-mode Opus 5.5 evaluator")
+        validate_evaluator(_read_json(evaluator_raw, "evaluator descriptor"))
         source_run_path = Path(source_run).resolve() if source_run is not None else None
         source_directory_path = Path(source_directory).resolve() if source_directory is not None else None
         state, candidate_source, inputs_root, operation_lock, source_origin = _snapshot_experiment(
             suite,
             selected,
-            evaluator,
+            evaluator_raw,
             Path(output_root),
             candidate_id,
             source_directory_path,
             source_run_path,
             _runtime_origin,
         )
-        del evaluator_raw
     else:
         state = _ExperimentState(Path(_snapshot_bundle["directory"]), dict(_snapshot_bundle["record"]))
         candidate_source = Path(_snapshot_bundle["candidateSource"])

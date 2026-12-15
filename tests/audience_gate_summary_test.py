@@ -21,7 +21,7 @@ def run_summary(root: Path, *, exit_code: int, result: dict[str, object] | None)
     pointer = root / "audience-input.json"
     pointer.write_text(json.dumps({
         "schemaVersion": 1,
-        "purpose": "Phase 20 native audience gate input handoff",
+        "purpose": "Reviewed Inventory denial for the audience action check",
         "bucket": "private",
         "s3Key": "agent-evaluation/phase20/audience-inputs/" + "a" * 64 + "/staging.tar.gz",
         "sha256": "a" * 64,

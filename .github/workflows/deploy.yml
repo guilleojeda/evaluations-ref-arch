@@ -48,7 +48,7 @@ env:
   PHASE1_WEB_BUCKET: incident-triage-demo-web-027224425948-us-east-1
   CDK_DEPLOY_ROLE_ARN: arn:aws:iam::027224425948:role/cdk-evaltalk-deploy-role-027224425948-us-east-1
   PHASE0_ASSET_BUCKET: cdk-evaltalk-assets-027224425948-us-east-1
-  # Phase 20 uses separate identities for evaluation and serving publication.
+  # Evaluation and publication use separate identities.
   # These values are deliberately fixed workflow inputs; they are not caller-
   # selectable dispatch parameters.
   PHASE20_EVALUATION_ROLE_ARN: arn:aws:iam::027224425948:role/IncidentTriageDemoGitHubEvaluation
@@ -126,9 +126,18 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
-      - name: Install locked dependencies
+      - &setup-uv-cached
+        name: Set up uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: '0.13.6'
+          enable-cache: true
+          cache-dependency-glob: ref-arch/uv.lock
+      - &install-locked-deps
+        name: Install locked dependencies
         run: |
           npm ci
+          uv sync --project ref-arch --locked
       - name: Run the selected component verification
         run: npm run verify:${{ matrix.component }}
       - name: Verify component routing
@@ -139,7 +148,7 @@ jobs:
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/demo-deploy'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: phase0-${{ matrix.component }}-${{ github.sha }}
+          name: checked-${{ matrix.component }}-${{ github.sha }}
           path: .artifacts/${{ matrix.component }}
           if-no-files-found: error
           include-hidden-files: true
@@ -162,17 +171,8 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - *setup-node
       - *setup-python
-      - &setup-uv-cached
-        name: Set up uv
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
-        with:
-          version: '0.13.6'
-          enable-cache: true
-          cache-dependency-glob: ref-arch/uv.lock
-      - name: Install locked dependencies
-        run: |
-          npm ci
-          uv sync --project ref-arch --locked
+      - *setup-uv-cached
+      - *install-locked-deps
       - name: Run the agent component verification
         run: npm run verify:agent
       - name: Run the locked native ARM64 smoke command
@@ -181,7 +181,7 @@ jobs:
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/demo-deploy'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: phase0-agent-${{ github.sha }}
+          name: checked-agent-${{ github.sha }}
           path: .artifacts/agent
           if-no-files-found: error
           include-hidden-files: true
@@ -219,10 +219,7 @@ jobs:
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: '0.13.6'
-      - name: Install locked dependencies
-        run: |
-          npm ci
-          uv sync --project ref-arch --locked
+      - *install-locked-deps
       - name: Run the presenter verification
         run: npm run verify:presenter
 
@@ -359,7 +356,7 @@ jobs:
       - name: Download the checked agent assembly
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: phase0-agent-${{ github.sha }}
+          name: checked-agent-${{ github.sha }}
           path: .artifacts/agent
       - name: Verify the checked ZIP before evaluation credentials
         id: artifact
@@ -618,7 +615,7 @@ jobs:
       - name: Download the same checked agent assembly
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: phase0-agent-${{ github.sha }}
+          name: checked-agent-${{ github.sha }}
           path: .artifacts/agent
       - *setup-python
       - *setup-uv
@@ -776,7 +773,7 @@ jobs:
       - name: Download the same checked agent assembly
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: phase0-agent-${{ github.sha }}
+          name: checked-agent-${{ github.sha }}
           path: .artifacts/agent
       - name: Verify checked stack assembly
         run: |
@@ -847,7 +844,7 @@ jobs:
       - name: Download the checked assembly
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: phase0-${{ matrix.component }}-${{ github.sha }}
+          name: checked-${{ matrix.component }}-${{ github.sha }}
           path: .artifacts/${{ matrix.component }}
       - name: Confirm checked assembly
         run: test -s .artifacts/${{ matrix.component }}/cdk/manifest.json
@@ -973,7 +970,6 @@ jobs:
           set -euo pipefail
           (
             stack_arn="arn:aws:cloudformation:${AWS_REGION}:${AWS_ACCOUNT_ID}:stack/${PHASE0_AGENT_STACK}/*"
-            change_set_arn="arn:aws:cloudformation:${AWS_REGION}:${AWS_ACCOUNT_ID}:changeSet/*/*"
             runtime_arn="arn:aws:bedrock-agentcore:${AWS_REGION}:${AWS_ACCOUNT_ID}:runtime/IncidentTriageDemoAgent-??????????"
             endpoint_arn="${runtime_arn}/runtime-endpoint/faulty"
             endpoint_collection_arn="${runtime_arn}/runtime-endpoint/*"
@@ -987,7 +983,6 @@ jobs:
             table_key_arn="arn:aws:kms:${AWS_REGION}:${AWS_ACCOUNT_ID}:key/2a020640-e95b-4bec-8ae7-3f6d9fcb8e0d"
             reference_policy="$(jq -cn \
               --arg stack "$stack_arn" \
-              --arg changeset "$change_set_arn" \
               --arg runtime "$runtime_arn" \
               --arg endpoint "$endpoint_arn" \
               --arg endpoint_collection "$endpoint_collection_arn" \
@@ -999,7 +994,7 @@ jobs:
               --arg bootstrap_key "$bootstrap_key_arn" \
               --arg table_key "$table_key_arn" \
               '{Version:"2012-10-17",Statement:[
-                {Effect:"Allow",Action:["cloudformation:DescribeStacks","cloudformation:ListStackResources","cloudformation:GetTemplate","cloudformation:DescribeChangeSet","cloudformation:CreateChangeSet","cloudformation:ExecuteChangeSet"],Resource:[$stack,$changeset]},
+                {Effect:"Allow",Action:["cloudformation:DescribeStacks","cloudformation:ListStackResources"],Resource:$stack},
                 {Effect:"Allow",Action:["s3:GetObject","s3:GetObjectVersion"],Resource:$objects},
                 {Effect:"Allow",Action:["bedrock-agentcore:GetAgentRuntime*","bedrock-agentcore:UpdateAgentRuntime*","bedrock-agentcore:CreateAgentRuntimeEndpoint"],Resource:[$runtime,$endpoint]},
                 {Effect:"Allow",Action:"bedrock-agentcore:CreateAgentRuntimeEndpoint",Resource:$endpoint_collection},
@@ -1029,23 +1024,7 @@ jobs:
             reference_preflight="$RUNNER_TEMP/agent-reference-preflight.json"
             uv run --offline --project ref-arch --locked python talk/scripts/setup-faulty-reference.py preflight > "$reference_preflight"
             cat "$reference_preflight"
-            jq -e '.status == "ready" or .status == "partial" or .status == "already_detached"' "$reference_preflight" >/dev/null
+            jq -e '.status == "ready" or .status == "partial" or .status == "missing_endpoint"' "$reference_preflight" >/dev/null
 
-            plan="$RUNNER_TEMP/agent-reference-cutover.json"
-            preflight="$RUNNER_TEMP/agent-reference-cutover-preflight.json"
-            uv run --offline --project ref-arch --locked python talk/scripts/retire-agent-endpoint.py prepare --plan "$plan" > "$preflight"
-            cat "$preflight"
-            case "$(jq -er .status "$preflight")" in
-              prepared)
-                uv run --offline --project ref-arch --locked python talk/scripts/retire-agent-endpoint.py execute --plan "$plan"
-                ;;
-              already_detached)
-                echo "Agent endpoint ownership was already detached; no migration change set was executed."
-                ;;
-              *)
-                echo "Unexpected agent endpoint cutover status" >&2
-                exit 1
-                ;;
-            esac
             uv run --offline --project ref-arch --locked python talk/scripts/setup-faulty-reference.py
           )

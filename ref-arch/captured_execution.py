@@ -1683,7 +1683,7 @@ def _verify_model_request_attempts(
             fingerprints[ordinal] = digest
 
     if "modelRequestAttempts" not in record:
-        # Earlier Phase 16 runs retained only Strands chat spans. Keep those
+        # Earlier runs retained only Strands chat spans. Keep those
         # complete archives readable when every physical call had a span.
         if fingerprints:
             raise ValueError("physical model request attempts are missing from the saved execution")

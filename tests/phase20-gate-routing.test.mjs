@@ -287,7 +287,7 @@ test('qualification summary renders the safe phase20 section through its owner c
     });
     assert.equal(result.status, 0, result.stderr);
     const rendered = readFileSync(summary, 'utf8');
-    assert.match(rendered, /### Phase 20 qualification summary/);
+    assert.match(rendered, /### Repaired agent qualification summary/);
     assert.match(rendered, /Safe failed criterion: Required deterministic criterion failed: action/);
     assert.doesNotMatch(rendered, /private\.case\.s5|deterministic check failed/);
     assert.match(readFileSync(output, 'utf8'), /qualification_sha256=[0-9a-f]{64}/);

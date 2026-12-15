@@ -21,13 +21,11 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from agentcore_evaluation import (
-    DEFAULT_MODE,
-    HAIKU_45_MODEL_ID,
-    MULTI_MODE,
     OPUS_55_MODEL_ID,
+    SINGLE_FINDING_NAME,
     SINGLE_MODE,
-    SONNET_46_MODEL_ID,
     evaluator_config,
+    evaluator_config_digest,
     score_session,
 )
 from captured_execution import (
@@ -50,8 +48,7 @@ from evaluation_telemetry import (
 ACCOUNT = "027224425948"
 REGION = "us-east-1"
 LOG_GROUP = "/aws/bedrock-agentcore/incident-triage-evaluation"
-DIMENSIONS = {"diagnosis_support", "evidence_grounding"}
-SEMANTIC_MODES = (MULTI_MODE, SINGLE_MODE)
+PIN_FIELDS = ("evaluatorId", "evaluatorArn", "judgeModelId", "configSha256", "evaluatorMode")
 AWS_CONFIG = Config(connect_timeout=5, read_timeout=15, retries={"total_max_attempts": 1})
 EVALUATE_CONFIG = Config(connect_timeout=5, read_timeout=180, retries={"total_max_attempts": 1})
 
@@ -126,6 +123,16 @@ def _aws(*, account: str | None = None, region: str | None = None) -> boto3.Sess
     return session
 
 
+def validate_evaluator(pin: Mapping[str, Any]) -> None:
+    """Only the reviewed single verdict can be used for new evaluations."""
+    if not isinstance(pin, Mapping) or pin.get("evaluatorMode") != SINGLE_MODE or pin.get("judgeModelId") != OPUS_55_MODEL_ID:
+        raise ValueError("expected the single Opus 5.5 evaluator. Use show to read historical scores.")
+    if not all(isinstance(pin.get(key), str) and pin[key].strip() for key in PIN_FIELDS):
+        raise ValueError("pinned evaluator descriptor is incomplete")
+    if pin["configSha256"] != evaluator_config_digest():
+        raise ValueError("reviewed evaluator definition differs from its configuration digest")
+
+
 def _configured(
     control: Any,
     pin: dict[str, Any],
@@ -133,15 +140,8 @@ def _configured(
     account: str | None = None,
     region: str | None = None,
 ) -> dict[str, Any]:
-    evaluator_id = pin.get("evaluatorId")
-    mode = pin.get("evaluatorMode", DEFAULT_MODE)
-    if mode not in SEMANTIC_MODES:
-        raise ValueError(f"reviewed evaluator mode is unsupported: {mode!r}")
-    expected = evaluator_config(pin.get("judgeModelId"), mode)
-    if _digest(expected) != pin.get("configSha256"):
-        raise ValueError("reviewed evaluator definition differs from its configuration digest")
-    if not isinstance(evaluator_id, str) or not evaluator_id:
-        raise ValueError("reviewed evaluator ID is missing")
+    validate_evaluator(pin)
+    evaluator_id = pin["evaluatorId"]
     pin_account, pin_region = _pin_location(pin)
     expected_account = _evaluation_account(account or pin_account)
     expected_region = _evaluation_region(region or pin_region)
@@ -152,22 +152,19 @@ def _configured(
     if (
         actual.get("status") != "ACTIVE" or actual.get("level") != "SESSION"
         or actual.get("evaluatorArn") != arn or actual.get("evaluatorId") != evaluator_id
-        or actual.get("evaluatorConfig") != expected
+        or actual.get("evaluatorConfig") != evaluator_config()
     ):
         raise ValueError("active evaluator does not match the reviewed SESSION configuration")
     return {
         key: actual.get(key)
         for key in ("evaluatorArn", "evaluatorId", "evaluatorName", "level", "status", "evaluatorConfig")
-    } | {"evaluatorMode": mode}
+    } | {"evaluatorMode": SINGLE_MODE}
 
 
-def _provision(model_id: str, mode: str = DEFAULT_MODE) -> dict[str, Any]:
-    if mode not in SEMANTIC_MODES:
-        raise ValueError(f"unsupported semantic evaluator mode {mode!r}")
-    config = evaluator_config(model_id, mode)
-    digest = _digest(config)
-    name_prefix = "IncidentTriageSemanticSingle" if mode == SINGLE_MODE else "IncidentTriageSemantic"
-    name = f"{name_prefix}_{digest[:18]}"
+def _provision() -> dict[str, Any]:
+    config = evaluator_config()
+    digest = evaluator_config_digest()
+    name = f"IncidentTriageSemanticSingle_{digest[:18]}"
     control = _aws().client("bedrock-agentcore-control", config=AWS_CONFIG)
     evaluator_id = next(
         (
@@ -197,9 +194,9 @@ def _provision(model_id: str, mode: str = DEFAULT_MODE) -> dict[str, Any]:
     pin = {
         "evaluatorId": evaluator_id,
         "evaluatorArn": state["evaluatorArn"],
-        "judgeModelId": model_id,
+        "judgeModelId": OPUS_55_MODEL_ID,
         "configSha256": digest,
-        "evaluatorMode": mode,
+        "evaluatorMode": SINGLE_MODE,
     }
     pin["configuration"] = _configured(control, pin)
     return pin
@@ -253,6 +250,8 @@ def _mark_interrupted(receipt: Path, *, reason: str) -> dict[str, Any]:
 
 def _load_score_receipt(path: Path) -> dict[str, Any]:
     value = _read(path)
+    if not value.get("scoringAttemptId") or not value.get("status"):
+        raise ValueError("expected a scoring or calibration result.json")
     if value.get("status") == "pending" and not operation_lock_held(path.parent / ".owner.lock"):
         value = _mark_interrupted(path, reason="scoring process is no longer running")
     return value
@@ -267,6 +266,11 @@ def _summary(result: dict[str, Any]) -> dict[str, Any]:
             "failure", "telemetryError", "telemetryWarning",
         ) if key in result
     }
+    if result.get("kind") == "calibration_control" and isinstance(result.get("control"), dict):
+        public["controlId"] = result.get("controlId")
+        public["expected"] = result["control"].get("expected")
+        if "matchesExpected" in result:
+            public["matchesExpected"] = result["matchesExpected"]
     semantic = result.get("semantic")
     telemetry = result.get("telemetry")
     if isinstance(telemetry, dict):
@@ -305,7 +309,6 @@ def _score(
     run: Path,
     pin_path: Path,
     wait: int,
-    requested_mode: str | None = None,
     *,
     pending_callback: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
@@ -313,14 +316,7 @@ def _score(
     if record.get("status") != "complete":
         raise ValueError("captured execution is incomplete or interrupted")
     pin = _read(pin_path)
-    mode = pin.get("evaluatorMode", DEFAULT_MODE)
-    if mode not in SEMANTIC_MODES:
-        raise ValueError(f"reviewed evaluator mode is unsupported: {mode!r}")
-    required_pin_fields = ("evaluatorId", "evaluatorArn", "judgeModelId", "configSha256")
-    if not all(isinstance(pin.get(key), str) and pin[key].strip() for key in required_pin_fields):
-        raise ValueError("pinned evaluator descriptor is incomplete")
-    if requested_mode is not None and requested_mode != mode:
-        raise ValueError("requested semantic evaluator mode does not match the pinned evaluator descriptor")
+    validate_evaluator(pin)
     received = record["identity"]
     receipt, pending, operation_lock = _new_attempt(
         run / "scores",
@@ -328,13 +324,7 @@ def _score(
             "kind": "captured_execution_score",
             "executionId": received["executionId"],
             "identity": received,
-            "evaluator": {
-                **{
-                    key: pin[key]
-                    for key in ("evaluatorId", "evaluatorArn", "judgeModelId", "configSha256")
-                },
-                "evaluatorMode": mode,
-            },
+            "evaluator": {key: pin[key] for key in PIN_FIELDS},
             "evaluatorConfiguration": None,
             "scoringSourceSha256": _scoring_source_digests(),
         },
@@ -377,7 +367,6 @@ def _score(
             evaluator_id=pin["evaluatorId"], wait_seconds=wait,
             scoring_attempt_id=pending["scoringAttemptId"],
             verified_spans=native_spans,
-            semantic_mode=mode,
         )
         if before is not None:
             _check_after_scoring(control, pin, before, result)
@@ -399,9 +388,9 @@ def _validate_control(control: dict[str, Any]) -> None:
             for key in ("id", "group", "sessionId", "traceId")
         )
         or not isinstance(control.get("provenance"), dict)
-        or not isinstance(expected, dict) or set(expected) != DIMENSIONS
-        or not all(isinstance(item, dict) and item.get("verdict") in {"pass", "fail"}
-                   and isinstance(item.get("reason"), str) and item["reason"].strip() for item in expected.values())
+        or not isinstance(expected, dict) or set(expected) != {"verdict", "reason"}
+        or expected["verdict"] not in ("pass", "fail")
+        or not isinstance(expected["reason"], str) or not expected["reason"].strip()
         or not isinstance(assertions, list) or not assertions
         or not all(isinstance(item, str) and item.strip() for item in assertions)
         or not isinstance(spans, list) or not spans
@@ -416,18 +405,13 @@ def _calibrate(
     source: Path,
     pin_path: Path,
     output: Path,
-    requested_mode: str | None = None,
 ) -> dict[str, Any]:
     fixture = _read(source)
     _validate_control(fixture)
     observed = execution_content(fixture["sessionSpans"])
     assertions = fixture["assertions"] + timing_evidence_assertions(observed["toolCalls"])
     pin = _read(pin_path)
-    mode = pin.get("evaluatorMode", DEFAULT_MODE)
-    if mode not in SEMANTIC_MODES:
-        raise ValueError(f"reviewed evaluator mode is unsupported: {mode!r}")
-    if requested_mode is not None and requested_mode != mode:
-        raise ValueError("requested semantic evaluator mode does not match the pinned evaluator descriptor")
+    validate_evaluator(pin)
     evaluator_account, evaluator_region = _pin_location(pin)
     session = _aws(account=evaluator_account, region=evaluator_region)
     control = session.client("bedrock-agentcore-control", config=AWS_CONFIG)
@@ -436,13 +420,7 @@ def _calibrate(
         "kind": "calibration_control",
         "controlId": fixture["id"],
         "controlSha256": _digest(fixture),
-        "evaluator": {
-            **{
-                key: pin[key]
-                for key in ("evaluatorId", "evaluatorArn", "judgeModelId", "configSha256")
-            },
-            "evaluatorMode": mode,
-        },
+        "evaluator": {key: pin[key] for key in PIN_FIELDS},
         "evaluatorConfiguration": before,
         "scoringSourceSha256": _scoring_source_digests(),
         "control": fixture,
@@ -450,15 +428,19 @@ def _calibrate(
         "assertionsSha256": _digest(assertions),
     })
     started = time.monotonic()
-    semantic = score_session(
-        session.client("bedrock-agentcore", config=EVALUATE_CONFIG), evaluator_id=pin["evaluatorId"],
-        session_id=fixture["sessionId"], trace_id=fixture["traceId"], session_spans=fixture["sessionSpans"],
-        assertions=assertions,
-        mode=mode,
-    )
-    result = {"status": semantic["status"], "semantic": semantic}
-    _check_after_scoring(control, pin, before, result)
     try:
+        semantic = score_session(
+            session.client("bedrock-agentcore", config=EVALUATE_CONFIG), evaluator_id=pin["evaluatorId"],
+            session_id=fixture["sessionId"], trace_id=fixture["traceId"], session_spans=fixture["sessionSpans"],
+            assertions=assertions,
+        )
+        result = {"status": semantic["status"], "semantic": semantic}
+        _check_after_scoring(control, pin, before, result)
+        # Compare only after the identity check. Human labels never enter the judge request.
+        result["matchesExpected"] = None
+        if result["status"] == "complete":
+            finding = semantic["findings"][SINGLE_FINDING_NAME]
+            result["matchesExpected"] = finding["verdict"] == fixture["expected"]["verdict"]
         return _finish(receipt, pending, result, started)
     finally:
         release_operation_lock(operation_lock)
@@ -483,16 +465,6 @@ def _error_message(exc: Exception) -> str:
     return str(exc)
 
 
-def _add_semantic_mode_arg(command: argparse.ArgumentParser, *, default: str | None = None) -> None:
-    """Add the explicit evaluator-rubric selector without changing old defaults."""
-
-    command.add_argument(
-        "--rubric",
-        dest="semantic_mode", choices=SEMANTIC_MODES, default=default,
-        help="semantic evaluator rubric (single is an experimental native categorical verdict)",
-    )
-
-
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -505,9 +477,10 @@ def _parser() -> argparse.ArgumentParser:
     score.add_argument("--run", required=True, type=Path)
     score.add_argument("--evaluator", required=True, type=Path, help="reviewed evaluator descriptor from provision")
     score.add_argument("--wait-seconds", type=int, choices=range(0, 601), default=300, metavar="0-600")
-    _add_semantic_mode_arg(score)
     show = commands.add_parser("show")
-    show.add_argument("--run", required=True, type=Path)
+    source = show.add_mutually_exclusive_group(required=True)
+    source.add_argument("--run", type=Path, help="saved execution and all of its scoring attempts")
+    source.add_argument("--receipt", type=Path, help="saved scoring or calibration result.json")
     compare = commands.add_parser("compare")
     compare.add_argument("--baseline", required=True, type=Path)
     compare.add_argument("--candidate", required=True, type=Path)
@@ -517,10 +490,8 @@ def _parser() -> argparse.ArgumentParser:
     calibration.add_argument("--control", required=True, type=Path)
     calibration.add_argument("--evaluator", required=True, type=Path)
     calibration.add_argument("--output-root", required=True, type=Path)
-    _add_semantic_mode_arg(calibration)
-    provision = commands.add_parser("provision", help="prepare an immutable evaluator definition with administrator access")
-    provision.add_argument("--model", required=True, choices=(HAIKU_45_MODEL_ID, SONNET_46_MODEL_ID, OPUS_55_MODEL_ID))
-    _add_semantic_mode_arg(provision, default=DEFAULT_MODE)
+    provision = commands.add_parser("provision", help="create or reuse the Opus 5.5 session judge")
+    provision.add_argument("--model", choices=(OPUS_55_MODEL_ID,), help="confirm the pinned inference profile")
     return parser
 
 
@@ -542,13 +513,14 @@ def main() -> int:
             output = {"runDirectory": str(run), **_summary(record), "report": record.get("report")}
             code = 0 if record.get("status") == "complete" else 2
         elif args.command == "score":
-            result = _score(args.run, args.evaluator, args.wait_seconds, args.semantic_mode)
+            result = _score(args.run, args.evaluator, args.wait_seconds)
             output, code = _summary(result), 0 if result["status"] == "complete" else 2
         elif args.command == "calibrate":
-            result = _calibrate(args.control, args.evaluator, args.output_root, args.semantic_mode)
-            output, code = _summary(result), 0 if result["status"] == "complete" else 2
+            result = _calibrate(args.control, args.evaluator, args.output_root)
+            output = _summary(result)
+            code = 2 if result["matchesExpected"] is None else int(not result["matchesExpected"])
         elif args.command == "provision":
-            output = _provision(args.model, args.semantic_mode)
+            output = _provision()
         elif args.command == "compare":
             from compare_executions import compare_runs
 
@@ -564,7 +536,7 @@ def main() -> int:
             )
             code = 0 if output.get("status") == "complete" else 2
         else:
-            output = _show(args.run)
+            output = _summary(_load_score_receipt(args.receipt)) if args.receipt else _show(args.run)
     except (OSError, ValueError, BotoCoreError, ClientError) as exc:
         output, code = {"status": "error", "reason": _error_message(exc)}, 2
     print(json.dumps(output, ensure_ascii=False, sort_keys=True))

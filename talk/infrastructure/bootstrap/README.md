@@ -81,7 +81,7 @@ The setup has three deliberately separate layers:
    alarm-adapter boundaries. The product-stack CloudFormation execution roles
    cannot edit those boundaries.
    Creation-time tagging requires the project/component tags and target Region.
-   workload identity tags cover the `IncidentTriageDemoAgent-*` prefix and its
+   Workload identity tags cover the `IncidentTriageDemoAgent-*` prefix and its
    exact default-directory parent required by creation authorization.
 2. The standard CDK v2 bootstrap command creates stack
    `IncidentTriageDemoBootstrap` with qualifier `evaltalk`. Its CloudFormation
@@ -95,9 +95,9 @@ The setup has three deliberately separate layers:
    and file-publishing roles. The same stack attaches the deploy guard to
    the existing `cdk-evaltalk-deploy-role-*`. It limits the standard role to
    bootstrap inspection and the actions needed to release the named app,
-   controller, and agent stacks, prepare the two baseline Inventory versions,
-   publish their immutable JSON manifest into the existing CDK asset bucket,
-   and finalize the checked AgentCore version and adapter attestation. Keep the
+   controller, and agent stacks, prepare healthy and denied Inventory versions
+   at each supported memory size, publish the manifest into the CDK asset
+   bucket, and maintain the fixed faulty reference. Keep the
    setup order below.
 
 ### GitHub deployment environments
@@ -161,12 +161,13 @@ role. See [AgentCore service-linked roles](https://docs.aws.amazon.com/bedrock-a
 
 ## Before the first live Anthropic Runtime rehearsal
 
-The active Runtime candidate uses the account's active US cross-Region profile
-`us.anthropic.claude-opus-5-5`. Its destination model ID is
-`anthropic.claude-opus-5-5` in `us-east-1`, `us-east-2`, and `us-west-2`. The
-original faulty reference remains an immutable Sonnet 4.6 archive and is not
-rewritten by this switch. Before live rehearsal,
-the verified account administrator completes Anthropic's first-time-use form
+Both prepared agents use the US inference profile
+`us.anthropic.claude-opus-5-5`. The underlying model is
+`anthropic.claude-opus-5-5` in `us-east-1`, `us-east-2`, and `us-west-2`.
+The [faulty reference descriptor](../../scripts/faulty-reference.json)
+identifies the exact archive used for setup.
+
+Before the first rehearsal, the verified account administrator completes Anthropic's first-time-use form
 using accurate company/developer identity and industry information. Do not
 store the form answers or personal details in this repository. This is account
 setup. Do not grant form-submission or
@@ -249,9 +250,9 @@ Keep all six policy ARNs attached to the exact `cdk-evaltalk-cfn-exec-role-02722
 
 The app, controller, and agent releases share the CloudFormation execution role, but each product stack has its own scoped execution policy. Runtime components assume separate named roles with separate boundaries.
 
-The agent runtime can invoke only the selected model, read allowlisted app observations, write its own run records, save sanitized source evidence under the agent-source prefix, and emit traces. The adapter can invoke only the named AgentCore Runtime endpoint.
+The agent runtime can invoke only the selected model, read allowlisted app observations, write its own run records, save sanitized source evidence under the agent-source prefix, and emit traces. The alarm adapter reads the controller selection and invokes the selected faulty or repaired endpoint.
 
-The deploy role can finalize the checked Runtime endpoint and attest its final version in the adapter after native readback. It cannot run an investigation or send application traffic. Verify the runtime boundaries and bootstrap policy attachment before the first rehearsal. See [CDK bootstrap policy inputs](https://docs.aws.amazon.com/cdk/v2/guide/bootstrapping-env.html).
+The deploy role maintains the fixed faulty reference. Only the protected publisher can update the repaired endpoint. It cannot run an investigation or send application traffic. Verify the runtime boundaries and bootstrap policy attachment before the first rehearsal. See [CDK bootstrap policy inputs](https://docs.aws.amazon.com/cdk/v2/guide/bootstrapping-env.html).
 
 Use this single-account setup without `--trust` or `--trust-for-lookup`.
 The resulting standard role names are:
@@ -314,12 +315,11 @@ repo:guilleojeda@18320860/evaluations-ref-arch@1411023195:workflow_ref:guilleoje
 It also requires the separate `repository_id=1411023195`,
 `ref=refs/heads/demo-deploy`, and `aud=sts.amazonaws.com` conditions. The GitHub role
 only assumes the standard CDK roles. The deploy role's scoped guard permits
-the release helpers' Lambda role-only stage/publish/restore operations, exact
-role and policy reads, conditional manifest publication, and the agent's
-checked Runtime finalization. It cannot publish outside the revision-scoped
-manifest prefix or pass an unrelated role. The administrator attaches policies
-and bootstraps the account. Subsequent product releases and finalization run
-through the scoped GitHub workflow.
+the app release to stage Inventory roles and memory sizes, publish versions,
+restore the baseline and write the checked manifest. The agent stack uses
+the published Runtime settings. The controller stores the prepared versions
+and the selection for the next alarm.
+
 The deploy role's existing Lambda-key decryption exception covers only the
 exact Inventory and alarm-adapter environment contexts.
 Adapter attestation also permits `kms:Encrypt` only through Lambda on that
@@ -327,8 +327,10 @@ same key and the exact alarm-adapter environment context. It does not permit
 Inventory encryption or grant/key creation. See [Lambda environment encryption](https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars-encryption.html)
 and the [KMS Encrypt permission](https://docs.aws.amazon.com/kms/latest/APIReference/API_Encrypt.html).
 
-The `reference-setup` maintenance operation adds only the following
-publisher scope to the assumed CDK deploy role:
+After the initial stack setup, the reference publisher can only describe the
+agent stack and list its resources in CloudFormation. It stops if the stack
+owns a Runtime endpoint. The publisher uses the following permissions to
+restore the reviewed faulty reference:
 
 - read the fixed, versioned reference objects under
   `s3://cdk-evaltalk-assets-027224425948-us-east-1/agent-reference/*`.
@@ -355,8 +357,7 @@ The `reference-setup` workflow's inline STS session policy must include this
 same CMK in its KMS resource intersection before dispatch. The role policy
 alone cannot widen a session policy that omits the table key.
 
-The additive publisher grants and the existing Runtime-finalization grants are
-attached through the customer-managed `IncidentTriageDemoPhase19Publisher`
+The reference publisher grants are attached through the customer-managed `IncidentTriageDemoPhase19Publisher`
 policy. The original inline guard retains all explicit denies and remains
 responsible for the non-app boundary. This keeps the role's two inline policy
 documents below IAM's 10,240-character aggregate quota while keeping the
@@ -367,7 +368,7 @@ the AWS service-authorization model, so its unavoidable `Resource: "*"` grant
 is limited to `us-east-1`. The fixed helper obtains the Runtime ID only from
 the named `IncidentTriageDemoAgent` stack and does not accept a caller-supplied
 Runtime. The effective-scope check must keep this read limitation visible.
-the create/get/update actions remain ARN-scoped.
+The create/get/update actions remain ARN-scoped.
 
 AgentCore evaluates `CreateAgentRuntimeEndpoint` before the requested endpoint
 name exists, using the synthetic
@@ -379,9 +380,10 @@ ARN and delete remains denied. If the Runtime is replaced and its generated ID
 changes, update this bootstrap policy before running the reference publisher.
 
 The app release script runs `talk/scripts/prepare-inventory-versions.mjs` after the
-app stack is healthy. It verifies the healthy `live` alias, stages only the
-denied role with the observed `$LATEST` revision, publishes with the observed
-code hash and revision, immediately restores `$LATEST` to the healthy role,
+app stack is healthy. It verifies the healthy `live` alias and prepares each
+supported memory size with both the healthy and denied roles. It reuses matching
+versions and publishes missing ones using the checked code hash and revision.
+It restores `$LATEST` to the healthy role and baseline memory,
 checks both static policy states, and then writes
 `releases/app/<SourceRevision>/inventory-variants.json` with explicit
 `AES256` server-side encryption. A matching existing object is reused only
@@ -401,7 +403,7 @@ Reapply step 1 with `--parameter-overrides AppHttpApiId="$api_id" AppDistributio
 
 ## Recover a failed initial agent creation
 
-After a failed first agent create reaches `ROLLBACK_COMPLETE`, an administrator removes only that failed stack shell. Preserve `IncidentTriageDemoAgentRun` and `/aws/lambda/IncidentTriageDemoAlarmAdapter`. The next normal checked agent deployment uses CDK auto-import, and its guard permits only those exact retained resources from the checked template. Never delete table rows or log history to make deployment succeed.
+After a failed first agent create reaches `ROLLBACK_COMPLETE`, an administrator removes only that failed stack shell. Preserve `IncidentTriageDemoAgentRun` and `/aws/lambda/IncidentTriageDemoAlarmAdapter`. The next `reference-setup` bootstrap uses CDK auto-import, and its guard permits only those exact retained resources from the checked template. Never delete table rows or log history to make deployment succeed.
 
 ## Offline checks
 

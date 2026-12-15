@@ -204,4 +204,4 @@ while :; do
   sleep 15
 done
 verify_outputs
-jq -r '.Stacks[0].Outputs[] | "- \(.OutputKey) — \(.OutputValue)"' <<<"$stack_state" >>"$GITHUB_STEP_SUMMARY"
+jq -r '.Stacks[0].Outputs[] | "- \(.OutputKey) - \(.OutputValue)"' <<<"$stack_state" >>"$GITHUB_STEP_SUMMARY"

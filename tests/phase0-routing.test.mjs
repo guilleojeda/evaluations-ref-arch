@@ -43,7 +43,6 @@ test('the CI selector identifies component, shared, and documentation changes ac
   const agentStack = commit('talk/infrastructure/agent/example.ts');
   const shared = commit('package-lock.json');
   const agentRelease = commit('talk/scripts/deploy-agent.sh');
-  const agentCutover = commit('talk/scripts/retire-agent-endpoint.py');
   const referenceSetup = commit('talk/scripts/setup-faulty-reference.py');
   const referenceDescriptor = commit('talk/scripts/faulty-reference.json');
   const appRelease = commit('talk/scripts/deploy-app.sh');
@@ -70,8 +69,7 @@ test('the CI selector identifies component, shared, and documentation changes ac
   assert.deepEqual(affected(agent, agentStack), ['agent']);
   assert.deepEqual(affected(agentStack, shared), ['agent', 'app', 'controller']);
   assert.deepEqual(affected(shared, agentRelease), ['agent']);
-  assert.deepEqual(affected(agentRelease, agentCutover), ['agent']);
-  assert.deepEqual(affected(agentCutover, referenceSetup), ['agent']);
+  assert.deepEqual(affected(agentRelease, referenceSetup), ['agent']);
   assert.deepEqual(affected(referenceSetup, referenceDescriptor), ['agent', 'controller'],
     'the active descriptor feeds both agent publication and controller IAM synthesis');
   assert.deepEqual(affected(referenceDescriptor, appRelease), ['app']);

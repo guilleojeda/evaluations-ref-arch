@@ -89,10 +89,6 @@ def list_value(value: Any, label: str) -> list[Any]:
     return value
 
 
-def unwrap(value: Mapping[str, Any], key: str) -> Mapping[str, Any]:
-    return mapping(value.get(key), key)
-
-
 def scrub(value: Any, depth: int = 0) -> Any:
     """Project response data without ever persisting credentials or raw logs."""
     if depth > 8:
@@ -839,15 +835,6 @@ def validate_native_reset_baseline(value: Mapping[str, Any]) -> dict[str, Any]:
     if state.get("resetRequired") is not False or state.get("inventoryAliasUnknown") is True:
         raise PreparationError("native controller has an unsettled reset or alias; complete cleanup first")
     return scrub(native)
-
-
-def prepare_directory(root: Path, session_id: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", session_id):
-        raise PreparationError("session ID must be a simple private directory name")
-    path = root.expanduser().resolve() / "hosted" / session_id
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(path, 0o700)
-    return path
 
 
 def validate_publication_binding(value: Mapping[str, Any]) -> dict[str, Any]:

@@ -106,12 +106,10 @@ class RecordingEvaluate:
             "evaluationResults": [
                 {
                     "evaluatorId": EVALUATOR_ID,
-                    "evaluationDimensionName": dimension,
                     "context": {"spanContext": {"sessionId": session_id}},
                     "label": "pass",
                     "explanation": "The structured assistant response is present in the native chat span.",
                 }
-                for dimension in ("diagnosis_support", "evidence_grounding")
             ]
         }
 

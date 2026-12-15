@@ -7,7 +7,9 @@ jobs enter `talk/` for the hosted components and `ref-arch/` for the agent.
 
 ## Local checks
 
-Use the pinned Node/npm versions from `.nvmrc` and `package.json`:
+Use the Node and npm versions in `.nvmrc` and `package.json`, plus
+`uv 0.13.6`. All four checks use the locked Python 3.13 environment.
+You can leave it unactivated.
 
 ```sh
 npm ci
