@@ -148,7 +148,7 @@ def main(argv: list[str] | None = None) -> None:
         for module in RUNTIME_MODULES:
             shutil.copy2(PROJECT / module, runtime_staging / module)
         # Keep the exact lock and project metadata beside the installed wheels.
-        # The Phase 20 package runner authenticates these bytes and refuses to
+        # The package runner authenticates these bytes and refuses to
         # satisfy a missing dependency from its trusted driver environment.
         shutil.copy2(PROJECT / "pyproject.toml", runtime_staging / "pyproject.toml")
         shutil.copy2(PROJECT / "uv.lock", runtime_staging / "uv.lock")

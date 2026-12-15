@@ -22,7 +22,7 @@ from typing import Any, Mapping
 
 
 ARCHIVE_NAME = "staging.tar.gz"
-# The evaluation role already has read access to the Phase 20 evidence
+# The evaluation role already has read access to the qualification evidence
 # namespace.  Keep the audience object separate from the release input archive
 # while avoiding any new IAM grant.
 DEFAULT_PREFIX = "agent-evaluation/phase20/audience-inputs"
@@ -333,7 +333,7 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
     bucket = _nonempty(args.bucket, "audience bucket")
     pointer = {
         "schemaVersion": 1,
-        "purpose": "Phase 20 native audience gate input handoff",
+        "purpose": "Reviewed Inventory denial for the audience action check",
         "bucket": bucket,
         "s3Key": f"{DEFAULT_PREFIX}/{archive_sha}/{ARCHIVE_NAME}",
         "sha256": archive_sha,

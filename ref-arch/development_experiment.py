@@ -1,9 +1,7 @@
 """Run the native Strands development experiment for reviewed cases.
 
-The module is intentionally a thin driver around the Phase 17 captured
-executor, AgentCore scorer and offline comparator.  Strands owns task and
-evaluator dispatch; this module owns immutable experiment snapshots and the
-development-only policy view.
+Strands dispatches the cases and evaluators. This module saves each run,
+scores it with AgentCore and compares the results with the baseline.
 """
 
 from __future__ import annotations
@@ -449,7 +447,7 @@ def _verify_prompt_snapshot(source: Mapping[str, bytes], identity: Mapping[str, 
 
 
 def _source_run_snapshot(source_run: Path) -> tuple[dict[str, bytes], dict[str, bytes], dict[str, Any]]:
-    """Authenticate a complete or still-owned Phase17 execution snapshot."""
+    """Authenticate a completed execution or one owned by this experiment."""
 
     if source_run.is_symlink() or not source_run.is_dir():
         raise ValueError("source run is unavailable")
@@ -535,7 +533,7 @@ def _blank_native_publisher():
 
 
 def _ensure_tracer_provider() -> None:
-    """Provide the same local SDK tracer boundary used by Phase17 tests."""
+    """Use a local tracer when the caller has not configured an SDK provider."""
 
     from opentelemetry import trace
     from opentelemetry.sdk.trace import TracerProvider
@@ -787,21 +785,6 @@ def _snapshot_experiment(
     except BaseException:
         captured_execution.release_operation_lock(operation_lock)
         raise
-
-
-def _render_row(directory: Path, row: Mapping[str, Any]) -> dict[str, Any]:
-    result = dict(row)
-    execution_id = result.get("executionId")
-    if isinstance(execution_id, str):
-        execution_dir = directory / "executions" / execution_id
-        if execution_dir.is_dir():
-            try:
-                record, _case, _spans = load_execution(execution_dir)
-                result.setdefault("report", record.get("report"))
-                result.setdefault("execution", {key: record.get(key) for key in ("status", "identity", "deterministic", "usage")})
-            except Exception as exc:
-                result.setdefault("executionError", f"{type(exc).__name__}: {exc}")
-    return result
 
 
 def _authenticated_rows(directory: Path, record: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:

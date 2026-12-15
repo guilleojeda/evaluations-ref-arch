@@ -1,7 +1,5 @@
 """Deployment-only regression checks; no AWS request or inference is made."""
 from __future__ import annotations
-from datetime import datetime, timezone
-import importlib.util
 import json
 from fnmatch import fnmatchcase
 import os
@@ -10,8 +8,9 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
-from unittest.mock import patch
 import yaml
+
+
 class ReleaseTests(unittest.TestCase):
     """The ordinary release no longer owns native endpoint finalization."""
 
@@ -28,8 +27,6 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn(parameter, deploy)
         for parameter in ("PublishedRuntimeAssetBucket", "PublishedRuntimeAssetKey", "PublishedRuntimeCodeRevision", "PublishedRuntimeArtifactDigest", "PublishedRuntimeBootstrapEnabled"):
             self.assertIn(parameter, deploy)
-        self.assertIn("legacy_endpoint_managed", deploy)
-        self.assertIn("list-stack-resources", deploy)
 
     def test_ordinary_release_requires_strong_publication_and_native_tuple_readback(self):
         deploy = (Path(__file__).parents[1] / "talk/scripts/deploy-agent.sh").read_text()
@@ -91,8 +88,6 @@ class ReleaseTests(unittest.TestCase):
                     raise SystemExit(255)
                 else:
                     out({"Stacks": [state["stack"]]})
-            elif service == "cloudformation" and operation == "list-stack-resources":
-                out({"StackResourceSummaries": []})
             elif service == "cloudformation" and operation == "describe-change-set":
                 if "--include-property-values" in args:
                     state["include_property_values_calls"] = state.get("include_property_values_calls", 0) + 1
@@ -227,6 +222,8 @@ class ReleaseTests(unittest.TestCase):
                         {"ParameterKey": "PublishedRuntimeArtifactDigest", "ParameterValue": bootstrap_digest},
                         {"ParameterKey": "PublishedRuntimeBootstrapEnabled", "ParameterValue": "true"},
                     ]
+                    if kind == "missing_bootstrap_key":
+                        parameters = [p for p in parameters if p["ParameterKey"] != "PublishedRuntimeAssetKey"]
                     stack = {"StackStatus": "UPDATE_COMPLETE", "StackId": "stack-id", "Parameters": parameters, "Outputs": outputs}
                 state = {"stack": stack, "outputs": outputs, "publication": None if kind == "fresh" else publication, "adapter": adapter,
                          "endpoint": {"agentRuntimeArn": runtime_arn, "agentRuntimeEndpointArn": endpoint_arn, "status": "READY", "liveVersion": "19", "targetVersion": "19"},
@@ -285,6 +282,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertGreaterEqual(stale_state["include_property_values_calls"], 2)
         self.assertIn("stale", stale_result.stderr)
 
+        missing, state = run_fixture("missing_bootstrap_key", selector_adapter=True)
+        self.assertNotEqual(0, missing.returncode)
+        self.assertIn("complete deployed Runtime bootstrap tuple", missing.stderr)
+        self.assertEqual(0, state["cdk_calls"])
+        self.assertEqual(0, state["execute_calls"])
+
         same_result, same_state = run_fixture("existing", selector_adapter=True)
         self.assertEqual(0, same_result.returncode, same_result.stdout + same_result.stderr)
         self.assertEqual(0, same_state["cdk_calls"])
@@ -296,97 +299,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(0, mismatch_state["execute_calls"])
         self.assertIn("checked adapter-code authority", mismatch_result.stderr)
 
-    def test_cutover_helper_has_only_prepare_and_execute_plan_operations(self):
-        helper = (Path(__file__).parents[1] / "talk/scripts/retire-agent-endpoint.py").read_text()
-        self.assertIn('choices=("prepare", "execute")', helper)
-        self.assertIn("--reference-cutover", helper)
-        self.assertIn("already_detached", helper)
-        self.assertIn("already_retired", helper)
-        self.assertIn("rollback", helper)
-        for mutable_flag in ("--candidate", "--endpoint", "--runtime", "--uri", "--version"):
-            self.assertNotIn(f'add_argument("{mutable_flag}', helper)
-        self.assertIn('"UsePreviousValue": True', helper)
-        self.assertIn("SourceRevision parameter", helper)
-        self.assertIn("get_agent_runtime_endpoint", helper)
-        self.assertIn("native faulty endpoint remains visible", helper)
-
     def test_same_revision_retry_only_skips_after_preservation_parameters_exist(self):
         deploy = (Path(__file__).parents[1] / "talk/scripts/deploy-agent.sh").read_text()
         self.assertIn("stack_has_parameter PublishedVersion", deploy)
         self.assertIn("stack_has_parameter PublishedRuntimeBootstrapEnabled", deploy)
 
-    def test_cutover_accepts_resolved_use_previous_values_and_serializes_native_dates(self):
-        root = Path(__file__).parents[1]
-        spec = importlib.util.spec_from_file_location("phase19_retire_agent_endpoint", root / "talk/scripts/retire-agent-endpoint.py")
-        self.assertIsNotNone(spec)
-        self.assertIsNotNone(spec.loader)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        source = "a" * 40
-        previous = [
-            {"ParameterKey": "SourceRevision", "ParameterValue": source},
-            {"ParameterKey": "PublishedVersion", "ParameterValue": "7"},
-        ]
-        # AWS may omit UsePreviousValue and return the resolved value instead.
-        described = {
-            "Parameters": [dict(item) for item in previous],
-            "CreationTime": datetime(2026, 11, 17, 12, 30, tzinfo=timezone.utc),
-        }
-        module._assert_source_revision_preserved(described, source, previous)
-        safe = module._json_safe(described)
-        self.assertEqual("2026-11-17T12:30:00Z", safe["CreationTime"])
-        json.dumps(safe)
-
-        class CloudFormation:
-            def describe_change_set(self, **_request):
-                return {
-                    "Status": "CREATE_COMPLETE",
-                    "ExecutionStatus": "AVAILABLE",
-                    "CreationTime": datetime(2026, 11, 17, 12, 31, tzinfo=timezone.utc),
-                    "Parameters": [dict(item) for item in previous],
-                }
-
-            def list_stack_resources(self, **_request):
-                return {"StackResourceSummaries": [{
-                    "LogicalResourceId": "FaultyEndpoint",
-                    "LastUpdatedTimestamp": datetime(2026, 11, 17, 12, 32, tzinfo=timezone.utc),
-                }]}
-
-        native_description = module._describe_change_set(CloudFormation(), "change-set-id")
-        self.assertEqual("2026-11-17T12:31:00Z", native_description["CreationTime"])
-        native_resources = module._resources(CloudFormation())
-        self.assertEqual("2026-11-17T12:32:00Z", native_resources[0]["LastUpdatedTimestamp"])
-        described["Parameters"][1]["ParameterValue"] = "8"
-        with self.assertRaisesRegex(RuntimeError, "changed legacy parameter"):
-            module._assert_source_revision_preserved(described, source, previous)
-
-    def test_cutover_waits_for_native_endpoint_deletion_propagation(self):
-        root = Path(__file__).parents[1]
-        spec = importlib.util.spec_from_file_location("phase19_retire_agent_endpoint", root / "talk/scripts/retire-agent-endpoint.py")
-        self.assertIsNotNone(spec)
-        self.assertIsNotNone(spec.loader)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-
-        class Control:
-            def __init__(self):
-                self.calls = 0
-
-            def get_agent_runtime_endpoint(self, **_request):
-                self.calls += 1
-                if self.calls < 3:
-                    return {"status": "DELETING"}
-                error = module.ClientError(
-                    {"Error": {"Code": "ResourceNotFoundException", "Message": "not found"}},
-                    "GetAgentRuntimeEndpoint",
-                )
-                raise error
-
-        control = Control()
-        with patch.object(module.time, "sleep", return_value=None):
-            result = module._wait_native_endpoint_absent(control, "IncidentTriageDemoAgent-7VWTOWDIs4", timeout=1)
-        self.assertEqual({"status": "absent", "attempts": 3}, result)
-        self.assertEqual(3, control.calls)
 
 class ReleaseTemplateTests(unittest.TestCase):
     @staticmethod

@@ -219,7 +219,7 @@ def _validate_origin(origin: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("origin transitionAt must be an ISO timestamp") from exc
     if "resourceScope" in origin:
         # Validate the host-supplied scope before preserving it in provenance.
-        # Older Phase 1 bundles do not carry this optional field and continue
+        # Older bundles do not carry this optional field and continue
         # to use the stable demo defaults.
         normalize_resource_scope(origin["resourceScope"])
     # Keep the provenance envelope as supplied, but scrub accidental secrets in

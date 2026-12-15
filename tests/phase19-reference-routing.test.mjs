@@ -224,7 +224,10 @@ test('normal agent publication is structurally separate from the one-time refere
     /Action:\["kms:Encrypt","kms:Decrypt"\],Resource:\[\$lambda_key,\$bootstrap_key,\$table_key\]/,
     'reference setup must retain the existing KMS grants while adding only the ControllerRun CMK');
   requireMatch(setup, /status\s*==\s*["']ready["'][\s\S]*status\s*==\s*["']partial["']|status\s*==\s*["']partial["'][\s\S]*status\s*==\s*["']ready["']/,
-    'reference setup must accept a verified recoverable partial preflight for retirement to classify');
+    'reference setup must accept a verified recoverable partial publication');
+  requireMatch(setup, /status == "missing_endpoint"/, 'initial setup may create the missing fixed endpoint');
+  requireAbsent(setup, /[Cc]hange[Ss]et|change-set|retire-agent-endpoint/,
+    'reference maintenance cannot change stack ownership');
   requireAbsent(setup, /github\.sha|inputs\.(?:component|rotation_from_generation|rotation_to_generation)|rotation_(?:from|to)|--(?:candidate|endpoint|runtime|sha|uri)/i,
     'reference setup must use fixed reviewed inputs without candidate or rotation arguments');
 
@@ -253,13 +256,11 @@ test('trusted reference session expands to the complete fixed permission set und
 
   assert.equal(policy.Version, '2012-10-17');
   assert.equal(policy.Statement.length, 9);
-  assert.deepEqual(find((statement) => statement.Action.includes('cloudformation:ExecuteChangeSet'),
-    'reference policy must retain the complete change-set permission set'), {
+  assert.deepEqual(find((statement) => statement.Action.includes('cloudformation:DescribeStacks'),
+    'reference maintenance only inspects the agent stack'), {
     Effect: 'Allow',
-    Action: ['cloudformation:DescribeStacks', 'cloudformation:ListStackResources', 'cloudformation:GetTemplate',
-      'cloudformation:DescribeChangeSet', 'cloudformation:CreateChangeSet', 'cloudformation:ExecuteChangeSet'],
-    Resource: [`arn:aws:cloudformation:${region}:${account}:stack/IncidentTriageDemoAgent/*`,
-      `arn:aws:cloudformation:${region}:${account}:changeSet/*/*`],
+    Action: ['cloudformation:DescribeStacks', 'cloudformation:ListStackResources'],
+    Resource: `arn:aws:cloudformation:${region}:${account}:stack/IncidentTriageDemoAgent/*`,
   });
   assert.deepEqual(find((statement) => statement.Action.includes('s3:GetObject'),
     'reference policy must retain versioned reference-object reads'), {

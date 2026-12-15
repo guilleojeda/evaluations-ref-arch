@@ -273,7 +273,6 @@ class StaticSelectorReferenceAcceptance(unittest.TestCase):
 
         control, adapter, controller = self._prepare_selected_repaired()
         module = self._load()
-        self.cloudformation = phase19.NativePreflightCloudFormation()
         session = self._session(control, adapter, controller)
         session.clients["sts"] = phase19.NativeSTS()
         before_selection = copy.deepcopy(controller.items[SELECTION_PK])
@@ -284,7 +283,6 @@ class StaticSelectorReferenceAcceptance(unittest.TestCase):
 
         self.assertEqual("ready", result["status"])
         self.assertIsNone(result["partialBinding"])
-        self.assertFalse(result["trustedRollback"]["eligible"])
         self.assertTrue(result["endpoint"]["present"])
         self.assertEqual("7", result["endpoint"]["version"])
         self.assertEqual("descriptor", result["adapter"]["expectedCodeSource"])

@@ -468,7 +468,7 @@ class QualificationManifestTests(unittest.TestCase):
             github_output=output,
         )
         rendered = summary.read_text(encoding="utf-8")
-        self.assertIn("### Phase 20 qualification summary", rendered)
+        self.assertIn("### Repaired agent qualification summary", rendered)
         self.assertIn("Required deterministic criterion failed: action", rendered)
         self.assertNotIn("phase20.synthetic.case", rendered)
         self.assertNotIn("deterministic check failed", rendered)

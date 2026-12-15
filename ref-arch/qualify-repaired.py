@@ -16,7 +16,7 @@ or private S3 prefix.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 import hashlib
 import html
@@ -40,7 +40,6 @@ if str(REFERENCE) not in sys.path:
 from release_gate import (  # noqa: E402
     FINDINGS,
     canonical_bytes,
-    has_matching_approval,
     machine_decision,
     sha256_bytes,
     sha256_json,
@@ -1235,30 +1234,6 @@ def build_qualification(
     return receipt_path, dict(receipt)
 
 
-def verify_approval(
-    *,
-    qualification: Mapping[str, Any],
-    read_history: Callable[[int], Iterable[Mapping[str, Any]]],
-    run_id: int,
-    environment_id: int,
-    reviewer_id: int,
-) -> bool:
-    """Check a protected approval against the exact private manifest."""
-
-    if qualification.get("status") != "eligible":
-        return False
-    manifest = qualification.get("reviewManifestSha256")
-    if not isinstance(manifest, str):
-        return False
-    return has_matching_approval(
-        read_history=read_history,
-        run_id=run_id,
-        environment_id=environment_id,
-        reviewer_id=reviewer_id,
-        manifest_sha256=manifest,
-    )
-
-
 def verify_private_clearance(
     *,
     review_root: str | Path,
@@ -1410,7 +1385,7 @@ def _qualification_handoff(
             verb = "failed" if "failed" in match.group(0) else "is incomplete"
             safe_reason = f"Required deterministic criterion {verb}: {match.group(1)}"
     lines = [
-        "### Phase 20 qualification summary",
+        "### Repaired agent qualification summary",
         "",
         "- Status: " + str(safe_status),
         "- Machine verdict: " + str(safe_verdict),

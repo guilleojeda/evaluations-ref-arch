@@ -85,7 +85,6 @@ const releaseScripts = new Map([
   ['talk/scripts/check-controller-change-set.mjs', 'controller'],
   ['talk/scripts/deploy-agent.sh', 'agent'],
   ['talk/scripts/check-agent-change-set.mjs', 'agent'],
-  ['talk/scripts/retire-agent-endpoint.py', 'agent'],
   ['talk/scripts/setup-faulty-reference.py', 'agent'],
   ['talk/scripts/prepare_audience_gate.py', 'agent'],
   ['talk/scripts/prepare_qualification.py', 'agent'],
