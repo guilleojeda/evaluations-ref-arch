@@ -22,4 +22,4 @@ node --test --test-name-pattern="^controller evidence" tests/phase3-inventory-de
 node --test tests/phase4-agent-controller.test.mjs
 node --test --test-name-pattern="^controller can read" tests/phase4-agent-infrastructure.test.mjs
 node --test tests/portable-presenter-denial.test.mjs
-python -m unittest discover -s tests -p 'phase4_release_bindings_test.py' -k controller
+uv run --offline --project ref-arch --locked python -m unittest discover -s tests -p 'phase4_release_bindings_test.py' -k controller

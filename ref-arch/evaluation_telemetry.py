@@ -447,11 +447,16 @@ def _assistant_report(model_spans: Sequence[Mapping[str, Any]]) -> tuple[str, di
     final_id = final_span.get("spanId")
     if not isinstance(final_id, str) or not final_id:
         raise TelemetryIncomplete("final assistant report span ID is missing")
+    choice = _event_attrs(_one_event(final_span, "gen_ai.choice"))
+    payload = _native_value(choice.get("message"))
+    if isinstance(payload, str):
+        payload = _json_payload(payload, "final assistant response")
+    return final_id, parse_assistant_report(payload)
+
+
+def parse_assistant_report(payload: Any) -> dict[str, Any]:
+    """Validate a native JSON report from an assistant choice, preserving its wire shape."""
     try:
-        choice = _event_attrs(_one_event(final_span, "gen_ai.choice"))
-        payload = _native_value(choice.get("message"))
-        if isinstance(payload, str):
-            payload = _json_payload(payload, "final assistant response")
         if isinstance(payload, list):
             # Strands validates only the assistant's concatenated text blocks.
             # Keep reasoning and other blocks in the full matched native events.
@@ -477,7 +482,7 @@ def _assistant_report(model_spans: Sequence[Mapping[str, Any]]) -> tuple[str, di
         raise TelemetryIncomplete("final assistant output does not satisfy report schema 2") from exc
     if not _json_equivalent(report, payload):
         raise TelemetryIncomplete("final assistant output is not a canonical report")
-    return final_id, dict(report)
+    return dict(report)
 
 
 def _tool_payload(span: Mapping[str, Any]) -> dict[str, Any]:
