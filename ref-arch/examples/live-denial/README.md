@@ -12,7 +12,10 @@ The committed synthetic pair is ready for [a native run](#run-the-native-example
 - `../inventory-denial/decision-trace.json`
 
 The scenario ID is `public.synthetic.inventory-denial.v1`. The runner checks
-the trace ID on each span and the session ID on the final chat before replay.
+the trace ID on every span. The final chat must include the source session ID.
+Other spans may omit it, but a conflicting ID makes the replay incomplete.
+A cancelled run or a reply arriving at or after the 240-second deadline also
+returns INCOMPLETE (exit 2).
 
 ## Prepare the two inputs
 

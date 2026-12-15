@@ -159,6 +159,8 @@ def run_experiment(scenario_path: Path, trace_path: Path):
             limits={"turns": 3, "structured_output_attempts": 2},
             cancel_signal=cancelled,
         )
+        if cancelled.is_set() or monotonic() >= deadline:
+            raise TimeoutError("replay cancelled or deadline reached before the report arrived")
         if result.structured_output is None:
             raise RuntimeError("agent did not return a structured report")
         # Preserve the model's wire shape: omitted optional restore fields stay

@@ -94,6 +94,10 @@ def load_inputs(scenario_path: Path, trace_path: Path) -> dict[str, Any]:
     spans = [_mapping(span, f"trace span {index}") for index, span in enumerate(trace)]
     if any(span.get("traceId") != trace_id for span in spans):
         raise InputMismatch("trace file contains a span from a different trace")
+    for span in spans:
+        attributes = _mapping(span.get("attributes", {}), "span attributes")
+        if "session.id" in attributes and attributes["session.id"] != source_session_id:
+            raise InputMismatch("span session does not match the scenario source session")
     return {
         "scenario": scenario,
         "trace": spans,
