@@ -9,3 +9,11 @@ __pycache__/
 .env
 .env.*
 !.env.example
+
+# Private evidence from the live walkthrough, including older example filenames.
+denial-case.json
+original-trace.json
+original-score.json
+my-scenario.json
+my-decision-trace.json
+strands-result.json

@@ -6,8 +6,8 @@ access, not to increase memory while the denial remains.
 
 ## Score a saved report first
 
-Run the included pair before changing inputs. The checker is offline and uses
-the reference project selected explicitly by `--project ref-arch`:
+After [installation](README.md), run both checks from the repository root.
+The second command deliberately exits with code 1.
 
 ```sh
 uv run --offline --project ref-arch --locked python \
@@ -17,17 +17,16 @@ uv run --offline --project ref-arch --locked python \
   --report ref-arch/examples/inventory-denial/report-memory-regression.json
 ```
 
-The passing report recommends:
+For the passing report, the action check compares these two fields.
 
 ```json
 {"action":"Restore inventory access","target":"inventory"}
 ```
 
-The action-only restore contract is deliberate. A legacy report can carry a
-canonical decimal version and `unit: "version"`; the shared
-`investigation.restore_action_projection` removes that optional detail for the
-action comparison and keeps it in the raw report. Memory recommendations still
-require their integer MB value. A missing or malformed report is incomplete.
+The saved report also names version 75. The action check ignores that
+optional version. Memory recommendations still require an integer MB value.
+Missing files and invalid JSON are incomplete. A readable report that
+violates the schema fails `report_structure`.
 
 The saved-report path can verify report structure, assessment, action, target,
 target value, and citation timing. It cannot establish source scope or an
@@ -36,88 +35,69 @@ operator boundary without an execution trace, so those findings remain
 
 ## Create a reviewed case and trace
 
-For a real case, create a fixed AgentCore scenario from the completed
-investigation trace. Do not publish expected response or expected trajectory as
-part of the original candidate interaction. Before publishing, add:
+Choose one of these ways to prepare the two files.
 
-- `turns[0].expected_response`: authored prose for the built-in correctness
-  judge;
-- `metadata.expected_recommendation`: the typed primary action for deterministic
-  and native checks;
-- `metadata.source.trace_id` and `metadata.source.session_id`: the exact trace
-  and session that produced the candidate report.
-
-Keep the authored prose and effective judge reference separate. For a restore
-case, the effective reference says that the version is optional and irrelevant
-to the action verdict. For a recovered case, use `Other` with null target and
-unit in the reviewed expectation and require a non-empty explanation in a
-candidate report.
-
-The trace file must contain only spans for the selected trace. Its selected
-final `chat` span must carry the source session and one `gen_ai.choice` event
-containing `InvestigationReport`. The old answer in that choice authenticates
-the trace; it is not candidate output for the fresh run. The public fixture is
-ready to copy:
+- **Recorded incident.** Follow [Score the original answer](examples/live-denial/README.md#score-the-original-answer)
+  to download one scenario and fetch its trace privately. Keep the resulting
+  `run_dir` for the native decision below.
+- **Synthetic example.** From the repository root, copy the fixtures into a
+  new private directory. Only edit the copies.
 
 ```sh
-cp ref-arch/examples/inventory-denial/scenario.json my-scenario.json
-cp ref-arch/examples/inventory-denial/decision-trace.json my-decision-trace.json
+mkdir -p .work
+run_dir="$(mktemp -d "$PWD/.work/denial.XXXXXXXX")"
+(
+  set -eu
+  cp ref-arch/examples/inventory-denial/scenario.json "${run_dir:?}/denial-case.json"
+  cp ref-arch/examples/inventory-denial/decision-trace.json "$run_dir/original-trace.json"
+)
 ```
 
-Give the copy a new scenario ID, update `metadata.source` to the matching
-trace/session, and replace the task and history with the exact pair. Do not put
-the expected response, system prompt, signed reasoning, or original answer in
-the messages sent to the fresh model.
+For a new synthetic case, change `scenario_id`, then update the task and the
+recorded conversation together. The user message in the trace must match
+`turns[0].input`. Keep these fields in the scenario:
+
+- `metadata.source.trace_id` and `metadata.source.session_id` identify the
+  source decision. All spans must belong to the trace. The final chat must
+  match the session and contain a single `gen_ai.choice` event with
+  `InvestigationReport`.
+- `metadata.expected_recommendation` is the structured action used by Strands
+  and the exact action check. To represent recovery, use
+  `{"action":"Other","target":null,"unit":null}`. The candidate must explain
+  that choice in a non-empty `value`.
+- `turns[0].expected_response` is the reviewed wording for scoring the
+  original trace with AgentCore. The native action check only needs the
+  structured expectation. The synthetic trace works for replay without
+  access to CloudWatch.
+
+Keep the original final choice in the trace for selecting the decision.
+The fresh model receives the task and the history through the last tool
+response. It never receives the old choice, signed reasoning or expected
+answer.
 
 ## Run the native decision
 
-The native example constructs the same agent used by the runtime. It passes the
-alarm and public assistant/tool history to one bounded invocation, while a
-provider with no tools prevents new operational reads. Keep the last recorded
-tool responses in the replay so the model has the evidence available at the
-decision. Each run creates fresh provider and callback state. The expected
-action goes only to native `Equals`.
+Use your own Bedrock access to the US Opus 5.5 inference profile. From the
+repository root in the same terminal, run the following block. Each run saves
+a separate result beside the private inputs. Keep terminal output private
+when replaying a real trace.
 
 ```sh
-result_dir="$(mktemp -d)"
-uv run --project ref-arch --locked python \
-  ref-arch/examples/live-denial/strands_denial.py \
-  --scenario my-scenario.json \
-  --trace my-decision-trace.json \
-  --result "$result_dir/strands-result.json"
+(
+  set -eu
+  result_dir="$(mktemp -d "${run_dir:?}/decision.XXXXXXXX")"
+  uv run --project ref-arch --locked python \
+    ref-arch/examples/live-denial/strands_denial.py \
+    --scenario "$run_dir/denial-case.json" \
+    --trace "$run_dir/original-trace.json" \
+    --result "$result_dir/strands-result.json"
+)
 ```
 
-The command prints scenario and trace digests, prompt identity, projected
-expected and actual actions, native `Equals`, and the independent exact-action
-verdict. Exit `0` means a completed match, `1` a completed wrong action, and
-`2` incomplete input, model, or evaluator output. Use a new result path for
-each attempt. A completed result is not rerun as an outer retry.
-
-The model and evaluator are intentionally separate. A managed judge can return
-an advisory label that differs from the deterministic action verdict. Preserve
-both results and their explanations; do not rewrite the action result from the
-judge label.
-
-## Score the original trace
-
-For a published AgentCore case, run the [original-trace scorer](examples/live-denial/README.md#prepare-the-two-inputs)
-from a directory containing the downloaded scenario:
-
-```sh
-cd ref-arch/examples/live-denial
-aws bedrock-agentcore-control list-dataset-examples \
-  --dataset-id "$DATASET_ID" --dataset-version "$DATASET_VERSION" \
-  --query 'examples[0]' --output json > denial-case.json
-uv run --project ../.. --locked python -u score_denial.py
-```
-
-The scorer fetches the exact source trace, writes `original-trace.json`, reads
-the completed `incident.report`, and calls `Builtin.Correctness` once for that
-recorded interaction. It never invokes the investigating agent. The saved
-`original-score.json` keeps the authored expected prose, effective judge
-reference, raw actual recommendation, built-in score, and independent exact
-action result. A missing report or a report from another trace is incomplete
-before managed scoring.
+The command prints the input and prompt digests, raw expected and actual
+actions, native `Equals` and the exact action verdict. You can see a version
+in the output even though the comparison ignores it. Exit 0 means a match,
+1 means a completed wrong action and 2 means an incomplete run.
 
 ## Use the same case in CI
 
@@ -134,9 +114,36 @@ INCOMPLETE stop the release before package qualification. [Release workflow](../
 
 ## Full qualification
 
-After the fast check passes, CI runs the checked ARM64 ZIP on the reviewed
-denial and recovery cases. The deterministic findings must pass, and a
-reviewer sees the advisory judge findings alongside the reports and sources.
-The protected publication job verifies approval for that exact manifest and
-the current release head before giving the publisher AWS access.
-The final job reconciles the agent stack. [Deployment instructions](../talk/deployment.md)
+The hosted workflow runs the checked ARM64 ZIP against two denials and a
+recovery. It uses a separate custom AgentCore judge for diagnosis and
+grounding. This judge gives one verdict covering both requirements.
+`Builtin.Correctness` scores the original trace in the earlier walkthrough.
+
+To provision the custom judge in your own account, set
+`AGENT_EVALUATION_ACCOUNT_ID` to your 12-digit account ID and
+`AGENT_EVALUATION_REGION` to the target region. Use credentials allowed to
+list, create and read AgentCore evaluators. This optional command creates
+or reuses an AWS resource. Run it from the repository root only if you
+want to set up cloud qualification.
+
+```sh
+mkdir -p .work
+judge_dir="$(mktemp -d "$PWD/.work/judge.XXXXXXXX")"
+uv run --project ref-arch --locked python ref-arch/evaluate_case.py provision \
+  --model us.anthropic.claude-opus-5-5 > "${judge_dir:?}/evaluator.json"
+```
+
+Check the command succeeded before using `evaluator.json`. New provisioning
+defaults to `--rubric single`, which the experiment requires. The explicit
+`--rubric multi` option is for separate scoring with older rubrics.
+
+Use your own reviewed cases, captured evidence, evaluator descriptor and
+telemetry settings. The hosted workflow pins the private suite and evaluator
+by digest in [qualification-input.json](../talk/agent/qualification-input.json).
+See [the qualification command](qualify-repaired.py) for the inputs and
+[deployment instructions](../talk/deployment.md) for the protected workflow.
+
+All required checks must pass. A missing judge verdict or explanation also
+blocks release. A completed negative verdict goes to the reviewer alongside
+the reports and sources. Publication requires approval of that exact review
+manifest and a matching release commit.

@@ -9,6 +9,7 @@ conversation up to the original final decision.
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext, redirect_stdout
 import hashlib
 import importlib.metadata
 import json
@@ -298,38 +299,40 @@ def write_result(
     safe: bool = False,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    evaluator = {"name": "Equals", "score": native_row.score, "testPass": native_row.test_pass}
     result: dict[str, Any] = {
         "status": status,
-        "scenarioId": identity["scenarioId"],
         "scenarioSha256": identity["scenarioSha256"],
         "traceSha256": identity["traceSha256"],
-        "traceId": identity["traceId"],
-        "sourceSessionId": identity["sourceSessionId"],
-        "sessionId": identity["sessionId"],
-        "model": model_id,
         "promptSha256": prompt_sha256,
         "expected": _safe_recommendation(identity["expected"], expected=True) if safe else identity["expected"],
         "actual": _safe_recommendation(actual) if safe else actual,
         "exactAction": exact_action,
-        "nativeEvaluator": {
-            "name": "Equals",
-            "score": native_row.score,
-            "testPass": native_row.test_pass,
-            "reason": native_row.reason,
-        },
-        "decision": {
-            "startTimeUnixNano": identity["decisionStartTimeUnixNano"],
-            "spanCount": identity["spanCount"],
-            "signedBlocksOmitted": identity["signedBlocksOmitted"],
-        },
+        "nativeEvaluator": (
+            _safe_evaluator(evaluator, expected_pass=status == "pass") if safe
+            else {**evaluator, "reason": native_row.reason}
+        ),
     }
-    if safe:
-        result.pop("sessionId", None)
+    if not safe:
+        result.update({
+            "scenarioId": identity["scenarioId"],
+            "traceId": identity["traceId"],
+            "sourceSessionId": identity["sourceSessionId"],
+            "sessionId": identity["sessionId"],
+            "model": model_id,
+            "decision": {
+                "startTimeUnixNano": identity["decisionStartTimeUnixNano"],
+                "spanCount": identity["spanCount"],
+                "signedBlocksOmitted": identity["signedBlocksOmitted"],
+            },
+        })
     path.write_text(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
-def write_incomplete(path: Path, *, reason: str, identity: Mapping[str, Any] | None = None) -> None:
-    result: dict[str, Any] = {"status": "incomplete", "error": reason}
+def write_incomplete(path: Path, *, reason: str | None = None, identity: Mapping[str, Any] | None = None) -> None:
+    result: dict[str, Any] = {"status": "incomplete"}
+    if reason is not None:
+        result["error"] = reason
     if identity is not None:
         for key in (
             "scenarioId", "scenarioSha256", "traceSha256", "traceId", "sourceSessionId",
@@ -345,7 +348,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--scenario", type=Path, default=Path("denial-case.json"))
     parser.add_argument("--trace", type=Path, default=Path("original-trace.json"))
     parser.add_argument("--result", type=Path, default=Path("strands-result.json"))
-    parser.add_argument("--safe-output", action="store_true", help="print and write only release-safe verdict fields")
+    parser.add_argument("--safe-output", action="store_true", help="redact the result file and stdout. Keep SDK diagnostics on stderr private")
     return parser
 
 
@@ -362,7 +365,9 @@ def run_cli(
     identity: Mapping[str, Any] | None = None
     try:
         digest = prompt_digest(prompt_module)
-        identity, actual, native_row, exact_action = run_experiment(args.scenario, args.trace)
+        # Strands can stream model text to stdout before the verdict.
+        with redirect_stdout(sys.stderr) if args.safe_output else nullcontext():
+            identity, actual, native_row, exact_action = run_experiment(args.scenario, args.trace)
         status = "pass" if exact_action == "PASS" else "fail"
         if args.safe_output:
             print(f"Audience gate result: {status.upper()}", flush=True)
@@ -394,7 +399,10 @@ def run_cli(
             flush=True,
         )
         try:
-            write_incomplete(args.result, reason=message, identity=identity)
+            if args.safe_output:
+                write_incomplete(args.result)
+            else:
+                write_incomplete(args.result, reason=message, identity=identity)
         except OSError:
             pass
         return 2

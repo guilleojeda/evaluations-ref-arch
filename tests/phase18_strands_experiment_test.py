@@ -667,6 +667,27 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
                     result = module.run_experiment(**kwargs)
         return Path(result), clients, aws
 
+    def test_default_provisioning_feeds_the_repaired_experiment(self):
+        args = ["provision", "--model", MODEL_ID]
+        output = StringIO()
+        with patch.object(evaluate_case, "_aws") as session, patch.object(
+            sys, "argv", ["evaluate_case.py", *args]
+        ), redirect_stdout(output):
+            control = session.return_value.client.return_value
+            control.get_paginator.return_value.paginate.return_value = [{"evaluators": []}]
+            control.create_evaluator.return_value = {"evaluatorId": EVALUATOR_ID}
+            control.get_evaluator.side_effect = FakeControl().get_evaluator
+            self.assertEqual(evaluate_case.main(), 0, output.getvalue())
+        self.assertEqual(control.create_evaluator.call_args.kwargs["evaluatorConfig"], evaluator_config(MODEL_ID, "single"))
+        self.evaluator.write_text(output.getvalue(), encoding="utf-8")
+        experiment, _, aws = self.run_experiment(candidate="repaired", selected=["phase18.synthetic-denial"])
+        self.assertEqual(self._read_record(experiment)["status"], "complete")
+        self.assertEqual(len(aws.evaluate.calls), 1)
+
+    def test_explicit_multi_provisioning_is_still_available(self):
+        args = ["provision", "--model", MODEL_ID, "--rubric", "multi"]
+        self.assertEqual(evaluate_case._parser().parse_args(args).semantic_mode, "multi")
+
     def test_phase17_saved_spans_round_trip_through_real_cloudwatch_session_fixture(self):
         # This contract check is intentionally independent of the missing
         # Phase 18 module: it proves the transport substitute emits the exact

@@ -161,7 +161,7 @@ def _configured(
     } | {"evaluatorMode": mode}
 
 
-def _provision(model_id: str, mode: str = DEFAULT_MODE) -> dict[str, Any]:
+def _provision(model_id: str, mode: str = SINGLE_MODE) -> dict[str, Any]:
     if mode not in SEMANTIC_MODES:
         raise ValueError(f"unsupported semantic evaluator mode {mode!r}")
     config = evaluator_config(model_id, mode)
@@ -484,12 +484,15 @@ def _error_message(exc: Exception) -> str:
 
 
 def _add_semantic_mode_arg(command: argparse.ArgumentParser, *, default: str | None = None) -> None:
-    """Add the explicit evaluator-rubric selector without changing old defaults."""
+    """Existing evaluators keep their pinned rubric."""
 
     command.add_argument(
         "--rubric",
         dest="semantic_mode", choices=SEMANTIC_MODES, default=default,
-        help="semantic evaluator rubric (single is an experimental native categorical verdict)",
+        help=(
+            "New evaluators default to single, the release rubric. "
+            "Score and calibrate follow the evaluator descriptor."
+        ),
     )
 
 
@@ -520,7 +523,7 @@ def _parser() -> argparse.ArgumentParser:
     _add_semantic_mode_arg(calibration)
     provision = commands.add_parser("provision", help="prepare an immutable evaluator definition with administrator access")
     provision.add_argument("--model", required=True, choices=(HAIKU_45_MODEL_ID, SONNET_46_MODEL_ID, OPUS_55_MODEL_ID))
-    _add_semantic_mode_arg(provision, default=DEFAULT_MODE)
+    _add_semantic_mode_arg(provision, default=SINGLE_MODE)
     return parser
 
 

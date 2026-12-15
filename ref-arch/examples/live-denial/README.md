@@ -6,77 +6,77 @@ expected action. The trace supplies the read-only conversation through the
 original decision. The fresh native run uses the same `investigation.create_agent`
 factory as the deployed reference agent and receives no operational tools.
 
-The committed synthetic pair is ready to inspect and bind:
+The committed synthetic pair is ready for [a native run](#run-the-native-example).
 
 - `../inventory-denial/scenario.json`
 - `../inventory-denial/decision-trace.json`
 
-The scenario ID is `public.synthetic.inventory-denial.v1`. The trace ID and
-source session are recorded in its `metadata.source` object and are checked
-against every span before model invocation. The original `InvestigationReport`
-choice authenticates the selected decision, but its answer is never replayed as
-candidate output.
+The scenario ID is `public.synthetic.inventory-denial.v1`. The runner checks
+the trace ID on each span and the session ID on the final chat before replay.
 
 ## Prepare the two inputs
 
-For a real denial, create a fixed AgentCore dataset scenario from the completed
-investigation trace. Leave expected response and expected trajectory disabled
-when creating the dataset. Before publishing, author both fields:
-
-- `turns[0].expected_response` is the authored prose kept for the built-in
-  correctness judge.
-- `metadata.expected_recommendation` is the reviewed primary action used by the
-  deterministic and native action checks.
-
-For an ongoing Inventory access denial, the new contract is:
+For a real denial, create a Fixed AgentCore dataset scenario from the completed
+investigation trace. Leave the suggested expected response and trajectory
+disabled. Before publishing a numbered version, add the reviewed response to
+`turns[0].expected_response` and the following action to
+`metadata.expected_recommendation`.
 
 ```json
-{
-  "action": "Restore inventory access",
-  "target": "inventory"
-}
+{"action": "Restore inventory access", "target": "inventory"}
 ```
 
-Older cases may include a canonical version and `unit: "version"`. The shared
-`restore_action_projection` accepts both forms and compares only action and
-target. The raw version remains in the saved report or result receipt. A
-recovered case uses `Other` with null target and unit plus a non-empty
-explanation in the candidate report.
+Keep the original task and its `Started:` timestamp, trace ID, session ID and
+CloudWatch log group. The [adaptation guide](../../adapt-evaluations.md)
+explains how the two evaluators use these fields.
 
-Download one published scenario and the exact trace it names. Keep the files in
-a private run directory for a real incident:
+### Score the original answer
+
+Use an AWS CLI with `bedrock-agentcore-control list-dataset-examples`
+support. Your credentials must allow reading the dataset and CloudWatch
+spans and calling AgentCore Evaluations. Set `AWS_DEFAULT_REGION`, `DATASET_ID`,
+`DATASET_VERSION` and `SCENARIO_ID` in your terminal. Choose the published
+version number and the exact scenario ID for the incident.
+
+Run this entire block from the repository root on a private screen. The
+subshell runs the scorer in a new private directory under the ignored
+`.work/` folder. The case, raw spans and judge explanation can contain
+sensitive data. Keep them out of commits and public logs.
 
 ```sh
-export AWS_PROFILE=your-authorized-profile AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=""
-aws bedrock-agentcore-control list-dataset-examples \
-  --dataset-id "$DATASET_ID" --dataset-version "$DATASET_VERSION" \
-  --query 'examples[0]' --output json > denial-case.json
+checkout="$PWD"
+mkdir -p "$checkout/.work"
+run_dir="$(mktemp -d "$checkout/.work/denial.XXXXXXXX")"
+(
+  set -eu
+  cd "${run_dir:?}"
+  aws bedrock-agentcore-control list-dataset-examples \
+    --dataset-id "${DATASET_ID:?}" --dataset-version "${DATASET_VERSION:?}" \
+    --query "examples[?scenario_id=='${SCENARIO_ID:?}'] | [0]" \
+    --output json > denial-case.json
+  uv run --project "$checkout/ref-arch" --locked python -u \
+    "$checkout/ref-arch/examples/live-denial/score_denial.py"
+)
 ```
 
-The original-trace scorer reads the trace named by the scenario, writes the
-matching spans to `original-trace.json`, and records the built-in judgment and
-independent action verdict in `original-score.json`:
+The scorer reads the completed report from the selected trace. It saves
+`original-trace.json` and `original-score.json` next to `denial-case.json`.
+It checks the action and asks `Builtin.Correctness` to score the recorded
+answer without rerunning the agent. For a restore action the judge gets a
+reference that explicitly makes the version optional. The receipt preserves
+both this reference and the original wording.
 
-```sh
-uv run --project ref-arch --locked python -u \
-  ref-arch/examples/live-denial/score_denial.py
-```
-
-This command needs the caller's CloudWatch and AgentCore evaluation access. It
-does not invoke the investigating agent. It fails incomplete before managed
-scoring when the selected trace has no completed report or when the report is
-from another trace or its completed investigation span lacks the scenario's
-session identity. The authored prose and effective judge reference are kept
-as separate receipt fields. The effective restore reference explicitly says
-that a version is optional and irrelevant to the action verdict, so a built-in
-judge result is not confused with the deterministic action result.
+If the download or scoring fails, stop and check the input and permissions.
+Start a new directory by rerunning the entire block. After success, use
+[the native decision command](../../adapt-evaluations.md#run-the-native-decision)
+in the same terminal with the same `run_dir`.
 
 ## Run the native example
 
-The public synthetic pair can be replayed with explicit paths from any working
-directory. Installation and credentials are the caller's responsibility; the
-native run makes one bounded Bedrock inference invocation using the pinned US
-Opus 5.5 profile.
+To try just the synthetic pair, run this from the repository root after
+[installation](../../README.md). You need Bedrock access to the US Opus 5.5
+inference profile. A single agent run can make additional model requests
+for structured output.
 
 ```sh
 result_dir="$(mktemp -d)"
@@ -88,7 +88,7 @@ uv run --project ref-arch --locked python \
 ```
 
 The command prints the exact scenario and trace digests, prompt digest, source
-session, projected expected and actual actions, native `Equals` result, and
+session, raw expected and actual actions, native `Equals` result, and
 independent `Exact action` verdict. It writes the same identities and raw
 recommendation to the result receipt. Exit status is:
 
@@ -104,21 +104,13 @@ callback state are created for each invocation. Strands may use its bounded
 schema-formatting follow-up inside that one invocation; a completed answer is
 never rerun as an outer retry.
 
-`native_evaluator` and `exactAction` are intentionally separate. Native
+`nativeEvaluator` and `exactAction` are intentionally separate. Native
 `Equals` consumes the shared action projection; the exact action check uses the
 same projection and retains the raw optional version. A managed correctness
 label can disagree with the deterministic action verdict without changing that
 verdict.
 
-## Adapt the case
-
-Copy both input files, assign a new `scenario_id`, and update the source trace
-and session together. Keep the expected action only in scenario metadata. The
-fresh model must not receive it. Replace the evidence-bearing assistant and
-tool history with the exact trace for the new case and retain one final
-`gen_ai.choice` containing `InvestigationReport`.
-
-Run with explicit paths as above. Use a new result path for every attempt so a
-failed or incomplete run cannot be mistaken for a later pass. The public
-synthetic pair is deliberately offline data; a fresh native run needs Bedrock
-access, while the saved-report example does not.
+Use `--safe-output` for a redacted JSON result and verdict on stdout.
+Keep stderr private. It can contain SDK diagnostics and streamed model text.
+The [adaptation guide](../../adapt-evaluations.md) shows how to replay your
+own inputs.
