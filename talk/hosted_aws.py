@@ -774,6 +774,30 @@ class AwsReadOnlyBoundary:
         }
         return scrub(result)
 
+    def _cloudwatch_with_timeout(self, timeout_seconds: float | None, label: str) -> Any:
+        cloudwatch = self.client("cloudwatch")
+        if timeout_seconds is None:
+            return cloudwatch
+        try:
+            seconds = float(timeout_seconds)
+        except (TypeError, ValueError) as error:
+            raise HostedAwsError(f"{label} timeout is invalid") from error
+        if not math.isfinite(seconds) or seconds <= 0:
+            raise HostedAwsError(f"{label} timeout must be positive")
+        try:
+            from botocore.config import Config  # type: ignore
+            return self.session.client(
+                "cloudwatch",
+                region_name=self.config.region,
+                config=Config(
+                    connect_timeout=max(1, math.ceil(seconds)),
+                    read_timeout=max(1, math.ceil(seconds)),
+                    retries={"max_attempts": 1},
+                ),
+            )
+        except Exception as error:
+            raise HostedAwsError(f"{label} timeout client could not be created") from error
+
     def native_alarm(self, *, include_history: bool = False, max_history: int = 20, timeout_seconds: float | None = None) -> dict[str, Any]:
         """Read only the CloudWatch alarm, suitable for bounded recovery polls.
 
@@ -783,19 +807,7 @@ class AwsReadOnlyBoundary:
         incident instead of treating a fresh OK display as recovery proof.
         """
         name = self.config.alarm_name
-        cloudwatch = self.client("cloudwatch")
-        if timeout_seconds is not None:
-            try:
-                seconds = float(timeout_seconds)
-            except (TypeError, ValueError) as error:
-                raise HostedAwsError("native alarm timeout is invalid") from error
-            if not math.isfinite(seconds) or seconds <= 0:
-                raise HostedAwsError("native alarm timeout must be positive")
-            try:
-                from botocore.config import Config  # type: ignore
-                cloudwatch = self.session.client("cloudwatch", region_name=self.config.region, config=Config(connect_timeout=max(1, math.ceil(seconds)), read_timeout=max(1, math.ceil(seconds)), retries={"max_attempts": 1}))
-            except Exception as error:
-                raise HostedAwsError("native alarm timeout client could not be created") from error
+        cloudwatch = self._cloudwatch_with_timeout(timeout_seconds, "native alarm")
         try:
             response = cloudwatch.describe_alarms(AlarmNames=[name])
         except Exception as error:
@@ -829,6 +841,75 @@ class AwsReadOnlyBoundary:
     def alarm_reader(self, timeout_seconds: float | None = None) -> Mapping[str, Any]:
         """Return the raw CloudWatch alarm row for hosted_prepare recovery."""
         return _mapping(self.native_alarm(timeout_seconds=timeout_seconds).get("alarm"), "native alarm")
+
+    def metric_statistics(
+        self,
+        alarm: Mapping[str, Any],
+        start_time: dt.datetime,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        """Read the configured alarm metric for a bounded cleanup fallback.
+
+        The alarm row is the source of truth for the namespace, metric name,
+        dimensions and period.  This read is intentionally separate from
+        ``native_alarm`` so cleanup can use a completed metric bucket when an
+        unchanged OK transition still carries old ``StateReasonData``.
+        """
+        row = alarm.get("alarm") if isinstance(alarm.get("alarm"), Mapping) else alarm
+        metric_alarm = _mapping(row, "native stage alarm")
+        namespace = _text(metric_alarm.get("Namespace"), "alarm Namespace")
+        metric_name = _text(metric_alarm.get("MetricName"), "alarm MetricName")
+        period = _int(metric_alarm.get("Period"), "alarm Period")
+        if period != 60:
+            raise HostedAwsError("native stage alarm metric period is not 60 seconds")
+        dimensions_value = metric_alarm.get("Dimensions")
+        if not isinstance(dimensions_value, list) or not dimensions_value:
+            raise HostedAwsError("native stage alarm metric dimensions are missing")
+        dimensions: list[dict[str, str]] = []
+        for index, value in enumerate(dimensions_value):
+            dimension = _mapping(value, f"alarm dimension {index}")
+            dimensions.append({
+                "Name": _text(dimension.get("Name"), f"alarm dimension {index} Name"),
+                "Value": _text(dimension.get("Value"), f"alarm dimension {index} Value"),
+            })
+        if not isinstance(start_time, dt.datetime) or start_time.tzinfo is None:
+            raise HostedAwsError("metric start time has no timezone")
+        end_time = dt.datetime.now(dt.timezone.utc)
+        if start_time.astimezone(dt.timezone.utc) >= end_time:
+            raise HostedAwsError("metric start time is not before the current time")
+        cloudwatch = self._cloudwatch_with_timeout(timeout_seconds, "native metric")
+        try:
+            response = cloudwatch.get_metric_statistics(
+                Namespace=namespace,
+                MetricName=metric_name,
+                Dimensions=dimensions,
+                StartTime=start_time.astimezone(dt.timezone.utc),
+                EndTime=end_time,
+                Period=period,
+                Statistics=["Sum", "SampleCount"],
+            )
+        except Exception as error:
+            raise HostedAwsError("native stage metric could not be read") from error
+        if not isinstance(response, Mapping):
+            raise HostedAwsError("native stage metric response is malformed")
+        datapoints = response.get("Datapoints", [])
+        if not isinstance(datapoints, list):
+            raise HostedAwsError("native stage metric datapoints are malformed")
+        normalized: list[dict[str, Any]] = []
+        for index, value in enumerate(datapoints):
+            point = dict(_mapping(value, f"native metric datapoint {index}"))
+            if "Timestamp" in point:
+                point["Timestamp"] = _timestamp(point["Timestamp"], "native metric Timestamp")
+            normalized.append(point)
+        return scrub({
+            "readOnly": True,
+            "observedAt": _now(),
+            "Namespace": namespace,
+            "MetricName": metric_name,
+            "Dimensions": dimensions,
+            "Period": period,
+            "Datapoints": normalized,
+        })
 
     def snapshot(self) -> dict[str, Any]:
         """Collect the complete bounded preflight proof used by the presenter."""

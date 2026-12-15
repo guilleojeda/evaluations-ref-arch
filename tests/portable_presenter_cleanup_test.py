@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "talk"))
 
 import presenter  # noqa: E402
+import hosted_aws  # noqa: E402
 
 
 ACCOUNT = presenter.EXPECTED_ACCOUNT
@@ -219,6 +220,16 @@ class CleanupAlarmSettlementTest(unittest.TestCase):
             }),
         }
 
+    @staticmethod
+    def _metric(*points: tuple[dt.datetime, int, float]) -> dict[str, Any]:
+        return {
+            "Period": 60,
+            "Datapoints": [
+                {"Timestamp": timestamp.isoformat(), "SampleCount": samples, "Sum": errors}
+                for timestamp, samples, errors in points
+            ],
+        }
+
     def test_stale_old_ok_cannot_pass_and_cutoff_survives_restart(self) -> None:
         hosted = presenter.hosted
         now = dt.datetime.now(dt.timezone.utc)
@@ -269,6 +280,119 @@ class CleanupAlarmSettlementTest(unittest.TestCase):
             saved = hosted.load_json(path, "cleanup alarm journal")
             self.assertEqual(saved["status"], "verified")
             self.assertEqual(saved["evaluatedBucket"], bucket.isoformat())
+
+    def test_stale_ok_transition_uses_latest_completed_metric_bucket(self) -> None:
+        hosted = presenter.hosted
+        now = dt.datetime.now(dt.timezone.utc)
+        boundary = (now - dt.timedelta(minutes=3)).replace(second=0, microsecond=0)
+        bucket = (now - dt.timedelta(minutes=1)).replace(second=0, microsecond=0)
+        alarm = self._alarm(
+            transition=boundary - dt.timedelta(minutes=1),
+            bucket=boundary - dt.timedelta(minutes=1),
+        )
+        metric = self._metric((bucket, 2, 0.0))
+        journal = {
+            "recoverActionId": SELECTION_ID,
+            "eligibleAfter": boundary.isoformat(),
+            "status": "pending",
+            "deadlineAt": (now + dt.timedelta(seconds=30)).isoformat(),
+        }
+        calls: list[tuple[Mapping[str, Any], dt.datetime, float]] = []
+        with tempfile.TemporaryDirectory(prefix="cleanup alarm ") as directory:
+            path = Path(directory) / "cleanup-alarm.json"
+            hosted.write_private(path, journal)
+            result = hosted.settle_cleanup_alarm(
+                Path(directory), None, object(), lambda _timeout: alarm, 30,
+                lambda observed, start, timeout: calls.append((observed, start, timeout)) or metric,
+            )
+            self.assertEqual(result["StateReasonData"], alarm["StateReasonData"])
+            self.assertEqual(len(calls), 1)
+            self.assertIs(calls[0][0], alarm)
+            self.assertEqual(calls[0][1], boundary)
+            self.assertLessEqual(calls[0][2], 30)
+            saved = hosted.load_json(path, "cleanup alarm journal")
+            self.assertEqual(saved["status"], "verified")
+            self.assertEqual(saved["evaluatedBucket"], bucket.isoformat())
+
+    def test_metric_fallback_after_cutoff_rejects_newer_errors(self) -> None:
+        hosted = presenter.hosted
+        now = dt.datetime.now(dt.timezone.utc)
+        boundary = (now - dt.timedelta(minutes=3)).replace(second=0, microsecond=0)
+        zero_bucket = (now - dt.timedelta(minutes=2)).replace(second=0, microsecond=0)
+        error_bucket = (now - dt.timedelta(minutes=1)).replace(second=0, microsecond=0)
+        alarm = self._alarm(
+            transition=boundary - dt.timedelta(minutes=1),
+            bucket=boundary - dt.timedelta(minutes=1),
+        )
+        metric = self._metric((zero_bucket, 2, 0.0), (error_bucket, 1, 1.0))
+        journal = {
+            "recoverActionId": SELECTION_ID,
+            "eligibleAfter": boundary.isoformat(),
+            "status": "pending",
+            "deadlineAt": (now - dt.timedelta(seconds=1)).isoformat(),
+        }
+        calls: list[float] = []
+        with tempfile.TemporaryDirectory(prefix="cleanup alarm ") as directory:
+            path = Path(directory) / "cleanup-alarm.json"
+            hosted.write_private(path, journal)
+            with self.assertRaises(hosted.CatalogRecoveryCutoff):
+                hosted.settle_cleanup_alarm(
+                    Path(directory), None, object(), lambda _timeout: alarm, 30,
+                    lambda _observed, _start, timeout: calls.append(timeout) or metric,
+                )
+            self.assertEqual(calls, [5.0])
+            saved = hosted.load_json(path, "cleanup alarm journal")
+            self.assertEqual(saved["deadlineAt"], journal["deadlineAt"])
+            self.assertEqual(saved["status"], "pending")
+
+
+class HostedAwsMetricReadTest(unittest.TestCase):
+    class _CloudWatch:
+        def __init__(self) -> None:
+            self.request: dict[str, Any] | None = None
+
+        def get_metric_statistics(self, **kwargs: Any) -> dict[str, Any]:
+            self.request = kwargs
+            return {"Datapoints": []}
+
+    class _Session:
+        def __init__(self, cloudwatch: "HostedAwsMetricReadTest._CloudWatch") -> None:
+            self.cloudwatch = cloudwatch
+            self.calls: list[tuple[str, dict[str, Any]]] = []
+
+        def client(self, service: str, **kwargs: Any) -> "HostedAwsMetricReadTest._CloudWatch":
+            self.calls.append((service, kwargs))
+            return self.cloudwatch
+
+    def test_metric_statistics_uses_alarm_metric_and_bounded_client(self) -> None:
+        cloudwatch = self._CloudWatch()
+        session = self._Session(cloudwatch)
+        boundary = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=2)
+        alarm = {
+            "Namespace": "AWS/ApiGateway",
+            "MetricName": "5xx",
+            "Dimensions": [
+                {"Name": "ApiId", "Value": "api-123"},
+                {"Name": "Stage", "Value": "$default"},
+            ],
+            "Period": 60,
+        }
+        result = hosted_aws.AwsReadOnlyBoundary(session=session).metric_statistics(
+            alarm, boundary, timeout_seconds=2
+        )
+        self.assertEqual(result["Namespace"], alarm["Namespace"])
+        self.assertEqual(result["MetricName"], alarm["MetricName"])
+        self.assertEqual(result["Dimensions"], alarm["Dimensions"])
+        self.assertEqual(result["Period"], 60)
+        self.assertIsNotNone(cloudwatch.request)
+        assert cloudwatch.request is not None
+        self.assertEqual(cloudwatch.request["Namespace"], alarm["Namespace"])
+        self.assertEqual(cloudwatch.request["MetricName"], alarm["MetricName"])
+        self.assertEqual(cloudwatch.request["Dimensions"], alarm["Dimensions"])
+        self.assertEqual(cloudwatch.request["Period"], 60)
+        self.assertEqual(cloudwatch.request["Statistics"], ["Sum", "SampleCount"])
+        self.assertEqual(session.calls[-1][0], "cloudwatch")
+        self.assertIsNotNone(session.calls[-1][1].get("config"))
 
 
 if __name__ == "__main__":
