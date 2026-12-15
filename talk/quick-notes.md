@@ -6,14 +6,16 @@ Prepare the session with [READY.md](READY.md). Keep the signed-in store tab open
 
 1. With the evaluation preamble still projected, privately verify **Faulty**, **256 MB**, and **Other checkout writers are paused**. Click **Activate Inventory denial** once. Switch to the held [storefront](https://store.riv2026.guilleojeda.com) and introduce the store while the agent investigates.
 2. In the [controller](https://controller.riv2026.guilleojeda.com), open **View full report** for this activation. Show the primary recommendation. If it proposes **Increase memory** to **512 MB**, privately select **512 MB > Select memory**. Verify **Inventory evidence** shows **512 MB** and **Denied**. If the recommendation or either readback differs, skip the checkout and go to the trace.
-3. In the original store tab click **Place order** once. Show the actual response and the **Server ID** in Request history. For the read-only AWS check, run:
+3. In the original store tab click **Place order** once. Show the actual response and **Server ID** in Request history immediately. For a 502, start the read-only check:
 
    ```sh
    uv run --project ref-arch --locked python talk/scripts/checkout-evidence.py --request-id REQUEST_ID
    ```
 
-   If evidence is still pending at the cutoff, keep the request ID and move on. Do not submit another checkout.
-4. Ask **“Did the agent miss the clue, or did it see the clue and still recommend the wrong fix?”** Copy the report's trace ID. Recover privately after saving the report and request evidence. In [AgentCore Observability](https://us-east-1.console.aws.amazon.com/bedrock-agentcore/observability?region=us-east-1&tab=traces), open that trace and show the denied read and **read_configuration > Output**.
+4. While the logs arrive, ask **"Did the agent miss the clue, or did it see the clue and still recommend the wrong fix?"** Copy the report's trace ID.
+   - If the check times out after 45 seconds, rerun only the read with the **same Server ID** while 512 MB and Denied are still active. Never repeat the checkout.
+   - At 09:30, mark missing proof pending and move on.
+5. Save the report, Server ID and proof or pending status. Recover privately once the checkout outcome is settled. In [AgentCore Observability](https://us-east-1.console.aws.amazon.com/bedrock-agentcore/observability?region=us-east-1&tab=traces), open that trace and show the denied read and **read_configuration > Output**.
 
 ## Author the matching case
 

@@ -125,10 +125,11 @@ different case or stale trace is incomplete, even if its output looks useful.
 The held storefront tab is used for one quantity-one checkout only after the
 faulty report and the 512 MB memory cue. Bind the result to its request ID and
 use `talk/scripts/checkout-evidence.py --request-id ID --memory-action ID` for
-the bounded readback. If the command or live service misses its cutoff (the
-09:30 cue), stop live mutations, preserve the original request ID, and mark
-the cue `PENDING`. Move to material that can be shown independently. Return to
-the live cue after confirming the expected state.
+the bounded readback. API Gateway logs can arrive after the command's 45-second
+timeout. Before Recover, you can repeat that read with the same IDs while the
+denied 512 MB switch is still active. Never submit another checkout for proof.
+At 09:30, mark missing proof `PENDING` and move to the trace. Preserve the
+request ID and settle any unknown checkout outcome before further writes.
 
 ## If a live cue is unavailable
 
