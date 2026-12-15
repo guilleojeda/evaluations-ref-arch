@@ -196,7 +196,7 @@ def _score_error(
     expected_arn = evaluator.get("evaluatorArn")
     if expected_arn is not None and raw.get("evaluatorArn") is not None and raw["evaluatorArn"] != expected_arn:
         return "semantic response evaluator ARN does not match the pinned evaluator"
-    normalized = _mapped_row(raw, reject_ignored_reference_fields=True, reject_dimension_name=True)
+    normalized = _mapped_row(raw)
     if normalized.get("status") != "complete":
         return normalized.get("validationError") or normalized.get("errorCode") or "semantic response row is invalid"
     if row != normalized:

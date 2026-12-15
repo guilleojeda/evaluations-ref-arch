@@ -87,9 +87,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def _read_json(path: Path, label: str) -> Any:
+def _read_json(source: Path | bytes, label: str) -> Any:
     try:
-        return json.loads(path.read_bytes(), parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
+        raw = source.read_bytes() if isinstance(source, Path) else source
+        return json.loads(raw, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
         raise ValueError(f"{label} is not valid UTF-8 JSON") from exc
 
@@ -676,7 +677,7 @@ def _frozen_tooling_scope(directory: Path):
 def _snapshot_experiment(
     suite_path: Path,
     selected: Sequence[Mapping[str, Any]],
-    evaluator_path: Path,
+    evaluator_raw: bytes,
     output_root: Path,
     candidate_id: str,
     source_directory: Path | None,
@@ -709,7 +710,6 @@ def _snapshot_experiment(
         for name in TOOLING_FILES:
             tooling[f"agent/{name}"] = (AGENT_DIRECTORY / name).read_bytes()
         suite_raw = suite_path.read_bytes()
-        evaluator_raw = evaluator_path.read_bytes()
         inputs_root = experiment_dir / "inputs"
         for item in selected:
             _copy_file(item["casePath"], inputs_root / "cases" / f"{item['caseId']}.frozen.json")
@@ -1114,34 +1114,23 @@ def run_experiment(
     evaluator = Path(evaluator_path).resolve()
     if _snapshot_bundle is None:
         selected = _read_suite(suite, selected_cases)
-        # Read and validate the evaluator before any model/client construction.
+        from evaluate_case import validate_evaluator
+
+        # Freeze the exact descriptor checked before any model call.
         evaluator_raw = evaluator.read_bytes()
-        evaluator_descriptor = _read_json(evaluator, "evaluator descriptor")
-        required_evaluator_fields = ("evaluatorId", "evaluatorArn", "judgeModelId", "configSha256")
-        if (
-            not isinstance(evaluator_descriptor, Mapping)
-            or not all(
-                isinstance(evaluator_descriptor.get(key), str)
-                and evaluator_descriptor[key].strip()
-                for key in required_evaluator_fields
-            )
-            or evaluator_descriptor.get("evaluatorMode") != "single"
-            or evaluator_descriptor.get("judgeModelId") != MODEL_ID
-        ):
-            raise ValueError("evaluator descriptor must pin the single-mode Opus 5.5 evaluator")
+        validate_evaluator(_read_json(evaluator_raw, "evaluator descriptor"))
         source_run_path = Path(source_run).resolve() if source_run is not None else None
         source_directory_path = Path(source_directory).resolve() if source_directory is not None else None
         state, candidate_source, inputs_root, operation_lock, source_origin = _snapshot_experiment(
             suite,
             selected,
-            evaluator,
+            evaluator_raw,
             Path(output_root),
             candidate_id,
             source_directory_path,
             source_run_path,
             _runtime_origin,
         )
-        del evaluator_raw
     else:
         state = _ExperimentState(Path(_snapshot_bundle["directory"]), dict(_snapshot_bundle["record"]))
         candidate_source = Path(_snapshot_bundle["candidateSource"])

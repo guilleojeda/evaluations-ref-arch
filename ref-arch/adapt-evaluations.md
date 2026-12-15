@@ -115,9 +115,11 @@ INCOMPLETE stop the release before package qualification. [Release workflow](../
 ## Full qualification
 
 The hosted workflow runs the checked ARM64 ZIP against two denials and a
-recovery. It uses a separate custom AgentCore judge for diagnosis and
-grounding. This judge gives one verdict covering both requirements.
-`Builtin.Correctness` scores the original trace in the earlier walkthrough.
+recovery. Scoring and calibration use the same [Opus 5.5 judge](agentcore_evaluation.py).
+It returns one `semantic_quality` verdict and explains its decision. A pass
+requires a supported diagnosis and accurate evidence. The action check
+runs separately. The earlier walkthrough uses `Builtin.Correctness` to
+score the original trace.
 
 To provision the custom judge in your own account, set
 `AGENT_EVALUATION_ACCOUNT_ID` to your 12-digit account ID and
@@ -130,12 +132,12 @@ want to set up cloud qualification.
 mkdir -p .work
 judge_dir="$(mktemp -d "$PWD/.work/judge.XXXXXXXX")"
 uv run --project ref-arch --locked python ref-arch/evaluate_case.py provision \
-  --model us.anthropic.claude-opus-5-5 > "${judge_dir:?}/evaluator.json"
+  > "${judge_dir:?}/evaluator.json"
 ```
 
-Check the command succeeded before using `evaluator.json`. New provisioning
-defaults to `--rubric single`, which the experiment requires. The explicit
-`--rubric multi` option is for separate scoring with older rubrics.
+Check that provisioning succeeded. Keep `evaluator.json` for both scoring
+and calibration. Each run checks the pinned model and configuration against
+the live evaluator.
 
 Use your own reviewed cases, captured evidence, evaluator descriptor and
 telemetry settings. The hosted workflow pins the private suite and evaluator
@@ -147,3 +149,37 @@ All required checks must pass. A missing judge verdict or explanation also
 blocks release. A completed negative verdict goes to the reviewer alongside
 the reports and sources. Publication requires approval of that exact review
 manifest and a matching release commit.
+
+## Check the judge against a human review
+
+Choose a saved session and review it yourself. For example, a report can
+diagnose the denial correctly but cite an event after the cutoff. Give
+that report one expected verdict in your private `control.json`.
+
+```json
+{"expected":{"verdict":"fail","reason":"The cited event occurred after the cutoff."}}
+```
+
+The control also needs `kind` set to `calibration_control`, an `id`, a
+`group`, a `provenance` object describing the source, and the session's
+`sessionId`, `traceId` and full `sessionSpans`. Use the reviewed case's
+[assertions](agentcore_evaluation.py) for `assertions`. The command adds
+timing evidence and keeps the human verdict and reason out of the request.
+
+```sh
+uv run --project ref-arch --locked python ref-arch/evaluate_case.py calibrate \
+  --evaluator "${judge_dir:?}/evaluator.json" --control "$judge_dir/control.json" \
+  --output-root "$judge_dir/results"
+```
+
+Exit 0 means the verdicts agree, including when both say `fail`. Exit 1
+means they disagree. Exit 2 means the comparison could not be made.
+Read the judge's explanation even when the verdicts match.
+
+## Read a saved result
+
+Run `evaluate_case.py show --run RUN_DIRECTORY` to see all attempts for
+a captured execution. Use `show --receipt PATH_TO_RESULT_JSON` for one
+score or calibration result. Both work offline and preserve the original
+findings, including older separate diagnosis and grounding verdicts.
+Older evaluator descriptors cannot start a new evaluation.

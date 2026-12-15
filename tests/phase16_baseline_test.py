@@ -59,12 +59,10 @@ class EvaluationService:
             "evaluationResults": [
                 {
                     "evaluatorId": EVALUATOR_ID,
-                    "evaluationDimensionName": dimension,
                     "context": {"spanContext": {"sessionId": self.session_id}},
                     "label": "pass",
                     "explanation": "The synthetic session supports this criterion.",
                 }
-                for dimension in ("diagnosis_support", "evidence_grounding")
             ]
         }
 

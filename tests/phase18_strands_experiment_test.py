@@ -33,7 +33,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import boto3
 from botocore.exceptions import ClientError
@@ -43,7 +43,7 @@ from phase15_deterministic_checks_test import recommendation, report_for
 from phase16_baseline_test import EVALUATOR_ID, MODEL_ID, ScriptedBedrock
 
 import evaluate_case
-from agentcore_evaluation import evaluator_config
+from agentcore_evaluation import case_assertions, evaluator_config
 from reviewed_cases import freeze_case
 
 
@@ -327,8 +327,7 @@ class BlockingEvaluate(FakeEvaluate):
 
 
 class FakeControl:
-    def __init__(self, *, mode="single", error_code=None):
-        self.mode = mode
+    def __init__(self, *, error_code=None):
         self.error_code = error_code
         self.calls = []
 
@@ -339,7 +338,7 @@ class FakeControl:
                 {"Error": {"Code": self.error_code, "Message": "phase18 scripted evaluator configuration failure"}},
                 "GetEvaluator",
             )
-        config = evaluator_config(MODEL_ID, self.mode)
+        config = evaluator_config()
         return {
             "evaluatorId": EVALUATOR_ID,
             "evaluatorArn": f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:evaluator/{EVALUATOR_ID}",
@@ -416,7 +415,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         }
         self.suite.write_text(json.dumps(self.suite_data, indent=2) + "\n", encoding="utf-8")
         self.evaluator = self.root / "evaluator.json"
-        config = evaluator_config(MODEL_ID, "single")
+        config = evaluator_config()
         self.evaluator.write_text(json.dumps({
             "evaluatorId": EVALUATOR_ID,
             "evaluatorArn": f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:evaluator/{EVALUATOR_ID}",
@@ -677,15 +676,114 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
             control.create_evaluator.return_value = {"evaluatorId": EVALUATOR_ID}
             control.get_evaluator.side_effect = FakeControl().get_evaluator
             self.assertEqual(evaluate_case.main(), 0, output.getvalue())
-        self.assertEqual(control.create_evaluator.call_args.kwargs["evaluatorConfig"], evaluator_config(MODEL_ID, "single"))
+        self.assertEqual(control.create_evaluator.call_args.kwargs["evaluatorConfig"], evaluator_config())
         self.evaluator.write_text(output.getvalue(), encoding="utf-8")
         experiment, _, aws = self.run_experiment(candidate="repaired", selected=["phase18.synthetic-denial"])
         self.assertEqual(self._read_record(experiment)["status"], "complete")
         self.assertEqual(len(aws.evaluate.calls), 1)
 
-    def test_explicit_multi_provisioning_is_still_available(self):
-        args = ["provision", "--model", MODEL_ID, "--rubric", "multi"]
-        self.assertEqual(evaluate_case._parser().parse_args(args).semantic_mode, "multi")
+    def test_retired_judge_cannot_be_provisioned(self):
+        for args in (["--rubric", "multi"], ["--model", "us.anthropic.claude-sonnet-4-6"]):
+            with self.subTest(args=args), patch.object(evaluate_case, "_aws") as aws, patch.object(
+                sys, "argv", ["evaluate_case.py", "provision", *args]
+            ), patch.object(sys, "stderr", StringIO()), self.assertRaises(SystemExit) as error:
+                evaluate_case.main()
+            self.assertEqual(error.exception.code, 2)
+            aws.assert_not_called()
+
+    def _calibration_control(self, run):
+        record, loaded, spans = evaluate_case.load_execution(run)
+        return {
+            "kind": "calibration_control", "id": "late-citation", "group": "development",
+            "provenance": {"executionId": record["identity"]["executionId"]},
+            "sessionId": record["identity"]["sessionId"], "traceId": record["identity"]["traceId"],
+            "sessionSpans": spans, "assertions": case_assertions(loaded),
+            "expected": {"verdict": "fail", "reason": "Private reviewer note on the cited evidence."},
+        }
+
+    def test_calibration_uses_the_scoring_request_and_keeps_the_human_answer_private(self):
+        run = self._source_run()
+        code, scored, scoring = self.rescore_saved_execution(run, self.root / "source-runs")
+        self.assertEqual(code, 0, scored)
+        self.assertEqual(len(scoring.evaluate.calls), 1)
+        control = self._calibration_control(run)
+        source = self.root / "control.json"
+        results = self.root / "calibration"
+        for expected, label, code, agreement in (
+            ("pass", "pass", 0, True), ("fail", "fail", 0, True),
+            ("fail", "pass", 1, False), ("pass", "fail", 1, False),
+            ("fail", "invalid", 2, None),
+        ):
+            with self.subTest(expected=expected, label=label):
+                control["expected"]["verdict"] = expected
+                source.write_text(json.dumps(control))
+                aws = FakeAWS(results, label=label)
+                with patch.object(boto3, "Session", side_effect=aws.session_factory):
+                    actual_code, result = self.invoke(
+                        evaluate_case, "calibrate", "--control", source,
+                        "--evaluator", self.evaluator, "--output-root", results,
+                    )
+                self.assertEqual(actual_code, code, result)
+                self.assertEqual(aws.evaluate.calls, scoring.evaluate.calls)
+                self.assertNotIn(control["expected"]["reason"], json.dumps(aws.evaluate.calls))
+                self.assertEqual(result["expected"], control["expected"])
+                self.assertIs(result["matchesExpected"], agreement)
+                self.assertEqual(result["evaluator"], scored["evaluator"])
+                finding = result["semantic"]["findings"]["semantic_quality"]
+                self.assertEqual(finding["verdict"], None if agreement is None else label)
+                receipt = results / result["scoringAttemptId"] / "result.json"
+                with patch.object(boto3, "Session", side_effect=AssertionError("show contacted AWS")):
+                    self.assertEqual(self.invoke(evaluate_case, "show", "--receipt", receipt), (0, result))
+
+    def test_calibration_cannot_agree_on_a_failed_or_changed_evaluator(self):
+        source = self.root / "control.json"
+        source.write_text(json.dumps(self._calibration_control(self._source_run())))
+        for failure in ("transport", "drift"):
+            aws = FakeAWS(self.root, label="fail", error_code="ThrottlingException" if failure == "transport" else None)
+            if failure == "drift":
+                live = aws.control.get_evaluator()
+                aws.control.get_evaluator = Mock(side_effect=[live, {**live, "evaluatorConfig": {}}])
+            with self.subTest(failure=failure), patch.object(boto3, "Session", side_effect=aws.session_factory):
+                code, result = self.invoke(
+                    evaluate_case, "calibrate", "--control", source, "--evaluator", self.evaluator,
+                    "--output-root", self.root / "calibration",
+                )
+                self.assertEqual(len(aws.evaluate.calls), 1)
+                self.assertEqual(code, 2)
+                self.assertIsNone(result["matchesExpected"])
+                self.assertIn(result["status"], {"incomplete", "error"})
+
+    def test_retired_or_unpinned_evaluators_are_rejected_before_scoring_or_calibration(self):
+        run = self._source_run()
+        source = self.root / "control.json"
+        source.write_text(json.dumps(self._calibration_control(run)))
+        pin = json.loads(self.evaluator.read_bytes())
+        for change in ({"evaluatorMode": "multi"}, {"evaluatorMode": None},
+                       {"judgeModelId": "us.anthropic.claude-sonnet-4-6"}, {"configSha256": "0" * 64}):
+            descriptor = {**pin, **change}
+            if descriptor["evaluatorMode"] is None:
+                del descriptor["evaluatorMode"]
+            self.evaluator.write_text(json.dumps(descriptor))
+            with self.subTest(change=change), patch.object(boto3, "Session") as session:
+                for args in (["score", "--run", run],
+                             ["calibrate", "--control", source, "--output-root", self.root / "controls"]):
+                    code, result = self.invoke(evaluate_case, *args, "--evaluator", self.evaluator)
+                    self.assertEqual(code, 2, result)
+                with self.assertRaisesRegex(ValueError, "evaluator"):
+                    self.product().run_experiment(self.suite, self.runs, candidate_id="repaired", evaluator_path=self.evaluator)
+                session.assert_not_called()
+
+    def test_calibration_requires_one_reviewed_verdict_with_a_reason(self):
+        control = self._calibration_control(self._source_run())
+        source = self.root / "control.json"
+        for expected in ({"diagnosis_support": control["expected"], "evidence_grounding": control["expected"]},
+                         {"verdict": "pass", "reason": " "}, {"verdict": "unknown", "reason": "missing data"}):
+            source.write_text(json.dumps({**control, "expected": expected}))
+            with self.subTest(expected=expected), patch.object(boto3, "Session") as session:
+                code, result = self.invoke(evaluate_case, "calibrate", "--control", source,
+                                           "--evaluator", self.evaluator, "--output-root", self.root / "controls")
+                self.assertEqual(code, 2, result)
+                session.assert_not_called()
 
     def test_phase17_saved_spans_round_trip_through_real_cloudwatch_session_fixture(self):
         # This contract check is intentionally independent of the missing
