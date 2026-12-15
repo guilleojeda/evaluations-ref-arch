@@ -1,36 +1,48 @@
 # Ship reliable AI agents with Strands Evaluation
 
-This repository separates the public evaluation reference from the hosted talk
-demo. Start with the reference project for a credential-free example, or open
-the presenter runbook when you are operating the demo.
+A checkout failed because Inventory lost read access. The agent recommended
+more memory. Can your evaluation catch that mistake, even if the report
+correctly explains the outage?
+
+Start with [the reference architecture](ref-arch/README.md) or run the
+example below. The [presenter runbook](talk/READY.md) is for operating the
+hosted demo.
 
 ## Run the public example
 
-The synthetic case `public.synthetic.inventory-denial.v1` models a checkout
-failure caused by a denied Inventory read. The saved passing report recommends
-restoring Inventory access; the regression report recommends 512 MB and is
-rejected.
-
-Install the pinned reference project and score both reports without AWS
-credentials or a model call:
+Use **Python 3.13** and **uv 0.13.6**. The project requires that exact uv
+version. From the repository root, install the locked dependencies once.
 
 ```sh
+uv --version
 uv sync --project ref-arch --locked
+```
 
+Both commands below score saved reports for the same synthetic case,
+`public.synthetic.inventory-denial.v1`. They work offline without AWS
+credentials or a model call.
+
+The report that recommends restoring Inventory access prints
+`Report checks: PASS` and exits with code 0.
+
+```sh
 uv run --offline --project ref-arch --locked python \
   ref-arch/examples/inventory-denial/run.py
+```
+
+The regression recommends 512 MB. Expect `Report checks: FAIL` and exit
+code 1. Look for the failed `action` and `target_value` checks.
+
+```sh
 uv run --offline --project ref-arch --locked python \
   ref-arch/examples/inventory-denial/run.py \
   --report ref-arch/examples/inventory-denial/report-memory-regression.json
 ```
 
-The first command prints `Report checks: PASS` and exits `0`. The regression
-prints `Report checks: FAIL` and exits `1`. Saved reports cannot prove their
-tool trace or operator boundary, so those findings remain `INCOMPLETE`.
-
-The reference README documents the native Strands decision example and its
-explicit scenario and trace inputs. It requires the caller's Bedrock access
-only for the fresh inference path.
+Both results show `INCOMPLETE` for source scope and operator activity. A
+saved answer alone cannot show which tools the agent called. You can also
+[score the reports with Strands or generate a fresh decision](ref-arch/README.md).
+Only the fresh decision needs Bedrock access.
 
 - [Reference architecture and runnable examples](ref-arch/README.md)
 - [Adapt the evaluation to another reviewed case](ref-arch/adapt-evaluations.md)

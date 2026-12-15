@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 
@@ -16,6 +17,31 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PublicReferenceCleanCopyTest(unittest.TestCase):
+    def test_quickstart_names_the_required_uv_version_before_installation(self):
+        project = tomllib.loads((ROOT / "ref-arch/pyproject.toml").read_text())
+        version = project["tool"]["uv"]["required-version"].removeprefix("==")
+        introduction, command, _ = (ROOT / "README.md").read_text().partition("uv sync")
+        self.assertTrue(command)
+        self.assertIn(version, introduction)
+
+    def test_real_case_files_are_ignored_when_running_from_the_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copy(ROOT / ".gitignore", root)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            for name in ("denial-case.json", "original-trace.json", "original-score.json",
+                         "my-scenario.json", "my-decision-trace.json", "strands-result.json",
+                         ".work/run/evaluator.json"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("{}")
+            (root / "other.json").write_text("{}")
+            visible = subprocess.check_output(
+                ["git", "-c", "core.excludesFile=/dev/null", "ls-files", "--others", "--exclude-standard"],
+                cwd=root, text=True,
+            )
+            self.assertEqual(set(visible.splitlines()), {".gitignore", "other.json"})
+
     def test_saved_reports_run_from_a_clean_reference_copy(self):
         reference = ROOT / "ref-arch"
         self.assertTrue(

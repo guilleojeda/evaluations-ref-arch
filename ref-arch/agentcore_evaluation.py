@@ -209,8 +209,9 @@ def _validate_mode(mode: str) -> str:
 def evaluator_config(model_id: str, mode: str = DEFAULT_MODE) -> dict[str, Any]:
     """Return the native AgentCore evaluatorConfig for an approved judge trial.
 
-    ``multi`` is the compatibility default. ``single`` is an explicit
-    calibration candidate and uses AgentCore's native single categorical scale.
+    ``multi`` remains the compatibility default for direct callers and legacy
+    descriptors. ``single`` is the release rubric and uses AgentCore's native
+    single categorical scale. New provisioning selects it explicitly.
     """
 
     if not isinstance(model_id, str) or model_id not in APPROVED_MODEL_IDS:

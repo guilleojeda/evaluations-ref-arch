@@ -3,8 +3,7 @@
 `ref-arch/` is a self-contained Python project for the Inventory access-denial
 example. It contains the repaired agent, its four read-only tools, report
 schema, deterministic checks, native Strands experiment, captured readers, and
-release entry points. It does not import `talk/`, require presenter state, or
-look for files outside explicit command arguments.
+release entry points. It runs independently of `talk/` and the presenter session.
 
 The project uses Python 3.13, `uv==0.13.6`, streaming Strands `1.65.0`, and
 the pinned US Opus 5.5 inference profile. Install its lock from the repository
@@ -51,7 +50,7 @@ version-bearing form are valid. The raw version is retained in receipts, but
 it is not part of the action verdict. Memory recommendations retain their
 normal unit and value checks. A missing report is incomplete, never a pass.
 
-Run the example's offline contract check from any working directory:
+Run the offline contract check from the repository root.
 
 ```sh
 uv run --offline --project ref-arch --locked python \
@@ -66,16 +65,16 @@ than the caller's current directory.
 
 The public synthetic input pair is committed as
 `examples/inventory-denial/scenario.json` and
-`examples/inventory-denial/decision-trace.json`. The scenario ID is
-`public.synthetic.inventory-denial.v1`; its source trace and session bind every
-trace span. The trace includes the read-only conversation and one final
-`InvestigationReport` choice solely to authenticate the selected decision.
+`examples/inventory-denial/decision-trace.json`. For `public.synthetic.inventory-denial.v1`,
+the runner checks each span against the trace ID and the final chat against
+the session ID. The final `InvestigationReport` marks the decision to replay.
 
 The native example uses the same `create_agent` factory as the runtime and
 captured executor. It receives the alarm and the recorded assistant and tool
 history through the last read. The example omits signed reasoning and the old
 answer, and exposes no new read tools. It creates a fresh provider and callback
-state for each run. One bounded Bedrock invocation is required:
+state for each run. One agent run can make additional Bedrock requests to
+format or correct the structured response.
 
 ```sh
 result_dir="$(mktemp -d)"
@@ -86,14 +85,13 @@ uv run --project ref-arch --locked python \
   --result "$result_dir/strands-result.json"
 ```
 
-The command prints the exact input digests, prompt identity, projected expected
-and actual action, native `Equals`, and independent `Exact action` result. Exit
+The command prints the exact input digests, prompt identity, raw expected
+and actual actions, native `Equals`, and independent `Exact action` result. Exit
 `0` means the completed action matches; exit `1` means a completed wrong action;
 exit `2` means incomplete input, model, or evaluator output. The result receipt
 keeps the raw optional version and the input and prompt identities.
 
-For a real published denial, download one fixed scenario and its matching trace
-and follow the [native denial walkthrough](examples/live-denial/README.md).
+For a real incident, follow the [private download and scoring steps](examples/live-denial/README.md#score-the-original-answer).
 The original-trace scorer writes `original-trace.json` and
 `original-score.json`. It calls AgentCore's `Builtin.Correctness` only after it
 has found a completed report on the selected trace, and records that built-in
@@ -111,8 +109,14 @@ new output paths for each run. The guide also describes the additional
 credentials and protected evidence needed for full AgentCore qualification and
 publication.
 
-Packaging and full qualification are explicit reference commands. They are not
-needed for the offline example:
+## Package the runtime
+
+Run the packaging command from the root of a Git clone. It records the
+commit in the ZIP manifest. A source archive needs the verified full commit
+SHA in `AGENT_BUILD_SOURCE_REVISION`. The offline example needs neither
+packaging nor cloud qualification.
+
+The last two commands below show the inputs for qualification and approval.
 
 ```sh
 uv run --project ref-arch --locked python ref-arch/package_runtime.py

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
+import io
 import importlib.util
 import json
 from pathlib import Path
@@ -468,6 +470,42 @@ class NativeDenialContractTests(unittest.TestCase):
                     self.runner.run_experiment(scenario, trace)
             self.assertEqual(incomplete_invocations, [1])
             self.assertEqual(len(both_invalid_model.requests), 2)
+
+    def test_safe_receipts_and_public_summary_exclude_diagnostics(self):
+        identity = {
+            "scenarioId": "private-case", "traceId": "private-trace",
+            "sourceSessionId": "private-source", "sessionId": "private-session",
+            "expected": {"action": "Restore inventory access", "target": "inventory"},
+            "scenarioSha256": "a" * 64, "traceSha256": "b" * 64,
+            "decisionStartTimeUnixNano": "20", "spanCount": 1, "signedBlocksOmitted": 1,
+        }
+        other = {"action": "Other", "target": None, "unit": None, "value": "private-reason"}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            pointer = root / "pointer.json"
+            pointer.write_text(json.dumps({k: identity[k] for k in ("scenarioSha256", "traceSha256")}))
+            for code, action in enumerate([identity["expected"], other, None]):
+                with self.subTest(code=code):
+                    result = root / f"result-{code}.json"
+                    row = SimpleNamespace(test_pass=code == 0, score=float(code == 0), reason="private-evaluator")
+                    expected_status = ("pass", "fail", "incomplete")[code]
+                    def run(*_args):
+                        print("private-model-stream")
+                        if action is None:
+                            raise RuntimeError("private-error")
+                        return identity, action, row, expected_status.upper()
+
+                    output, diagnostics = io.StringIO(), io.StringIO()
+                    with patch.object(self.runner, "run_experiment", run), redirect_stdout(output), redirect_stderr(diagnostics):
+                        self.assertEqual(self.runner.main(["--safe-output", "--result", str(result)]), code)
+                        public, status = self.runner.strands_denial_io.summarize_audience_result(
+                            result, pointer, code, root / "summary.md")
+                    self.assertEqual(status, 0)
+                    self.assertIn("private-model-stream", diagnostics.getvalue())
+                    self.assertEqual(public["status"], expected_status)
+                    self.assertEqual(json.loads(result.read_text())["status"], expected_status)
+                    for text in (output.getvalue(), result.read_text(), (root / "summary.md").read_text()):
+                        self.assertNotIn("private-", text)
 
     def test_cli_distinguishes_pass_fail_and_incomplete(self):
         identity = {
