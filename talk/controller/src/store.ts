@@ -6,7 +6,9 @@ import { readCurrentAlarm } from "./alarm.js";
 import { readAgentSelection, sameAgentSelection } from "./agent-readiness.js";
 import type { Action, AgentSelection, Command, Counters, DashboardState, RunState } from "./types";
 
-const dynamo = new DynamoDBClient({ maxAttempts: 1 });
+// A warm worker can lose its first connection before it claims an action.
+// Only journal reads and token-bound transactions use this retry budget.
+const dynamo = new DynamoDBClient({ maxAttempts: 2 });
 const runKey = "STATE";
 const actionKey = (id: string) => `ACTION#${id}`;
 const timestamp = () => new Date().toISOString();

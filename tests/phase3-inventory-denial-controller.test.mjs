@@ -89,6 +89,45 @@ test('Inventory denial alias activation and restoration fail closed', { timeout:
     }
   });
 
+  await t.test('a dropped journal read and lost claim reply do not repeat the denial', async () => {
+    reset();
+    fixture.appMode = 'denied';
+    const id = await submit(api, 'activate_inventory_denial');
+    let reads = 0;
+    const claims = [];
+    fixture.interceptRequest = async (request, body, response) => {
+      const operation = request.headers['x-amz-target'] ?? '';
+      if (operation.endsWith('GetItem') && body.Key?.pk?.S === `ACTION#${id}` && ++reads === 1) {
+        response.destroy();
+        return true;
+      }
+      if (operation.endsWith('TransactWriteItems') && claims.length < 2) {
+        claims.push(body);
+        if (claims.length === 1) {
+          // DynamoDB committed the claim but its response never reached the worker.
+          await awsProtocol(request, body);
+          response.destroy();
+        } else {
+          // A retry of the same token and payload returns the original success.
+          response.end('{}');
+        }
+        return true;
+      }
+      return false;
+    };
+    try {
+      await worker.handler({ actionId: id });
+    } finally {
+      delete fixture.interceptRequest;
+    }
+    assert.equal(claims.length, 2);
+    assert.ok(claims[0].ClientRequestToken);
+    assert.deepEqual(claims[1], claims[0]);
+    assert.equal((await getAction(api, id)).status, 'completed');
+    assert.equal(fixture.aliasUpdates.length, 1);
+    assert.equal(fixture.appRequests.filter(({ method }) => method === 'POST').length, 1);
+  });
+
   await t.test('activation checkpoints and updates the single live alias to the denied variant', async () => {
     const { id, action, state } = await activateAndConfirm({ api, worker });
     assert.equal(action.status, 'completed');
