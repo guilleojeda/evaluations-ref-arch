@@ -461,16 +461,8 @@ def _wait_read(read: Callable[[], Mapping[str, Any]], *, success: str = "READY",
         time.sleep(5)
 
 
-def _stack_runtime_id(cloudformation: Any, stack_name: str) -> str:
-    return _stack_outputs(cloudformation, stack_name)["RuntimeId"]
-
-
-def _stack_outputs(cloudformation: Any, stack_name: str) -> dict[str, str]:
-    response = cloudformation.describe_stacks(StackName=stack_name)
-    stacks = response.get("Stacks")
-    if not isinstance(stacks, list) or len(stacks) != 1:
-        raise RuntimeError("agent stack read did not identify exactly one stack")
-    outputs = stacks[0].get("Outputs", [])
+def _stack_outputs(stack: Mapping[str, Any]) -> dict[str, str]:
+    outputs = stack.get("Outputs", [])
     if not isinstance(outputs, list):
         raise RuntimeError("agent stack outputs are malformed")
     values: dict[str, str] = {}
@@ -711,12 +703,8 @@ def _ensure_adapter(
         if expected_adapter.get("tracingMode") and config.get("TracingConfig", {}).get("Mode") != expected_adapter["tracingMode"]:
             raise RuntimeError("alarm adapter tracing differs from the fixed descriptor")
 
-    # The adapter is a shared selector router after the Phase 21 cutover. A
-    # fixed-reference repeat must never repin it to ``faulty``: that would
-    # silently undo an independently selected repaired publication. Keep the
-    # legacy candidate-specific environment as a compatibility path for the
-    # one-time pre-cutover publisher fixtures; once the selection-table key is
-    # present, any mismatch is a hard error rather than a repair target.
+    # Restoring the faulty reference must preserve the shared router and
+    # the presenter's current selection.
     selector_environment = {
         "AGENT_RUNTIME_ARN": runtime_arn,
         "AGENT_ALARM_ARN": descriptor["alarmArn"],
@@ -736,9 +724,7 @@ def _ensure_adapter(
             raise RuntimeError("alarm adapter selector environment differs from the fixed binding")
         environment = selector_environment
     else:
-        # Legacy source assertions and the pre-cutover migration still use a
-        # candidate-specific router. This path is intentionally one-way:
-        # selector-mode environments are never overwritten by this operation.
+        # Older adapters record the version directly.
         environment = legacy_environment
         if observed != environment:
             request: dict[str, Any] = {"FunctionName": function_name, "Environment": {"Variables": environment}}
@@ -1086,15 +1072,18 @@ def _ensure_record(
     return dict(readback)
 
 
-def _preflight_stack(cloudformation: Any, runtime_id: str, runtime_arn: str) -> dict[str, Any]:
+def _reference_stack(cloudformation: Any) -> tuple[dict[str, str], dict[str, Any]]:
+    """Verify stack ownership before inspecting or publishing the reference."""
     response = cloudformation.describe_stacks(StackName=STACK_NAME)
     stacks = response.get("Stacks")
     if not isinstance(stacks, list) or len(stacks) != 1:
         raise RuntimeError("agent stack preflight did not identify exactly one stack")
     stack = stacks[0]
     status = stack.get("StackStatus")
-    if status not in {"CREATE_COMPLETE", "UPDATE_COMPLETE", "UPDATE_ROLLBACK_COMPLETE", "IMPORT_COMPLETE"}:
-        raise RuntimeError(f"agent stack is not settled for reference migration: {status}")
+    if status not in {"CREATE_COMPLETE", "UPDATE_COMPLETE"}:
+        raise RuntimeError(f"agent stack is not settled for reference setup: {status}")
+    outputs = _stack_outputs(stack)
+    runtime_id = outputs["RuntimeId"]
     resources: list[dict[str, Any]] = []
     token: str | None = None
     while True:
@@ -1112,40 +1101,19 @@ def _preflight_stack(cloudformation: Any, runtime_id: str, runtime_arn: str) -> 
     runtime_resources = [item for item in resources if item.get("LogicalResourceId") == "Runtime"]
     if len(runtime_resources) != 1 or runtime_resources[0].get("PhysicalResourceId") != runtime_id:
         raise RuntimeError("agent stack Runtime physical identity differs from its output")
-    endpoint_resources = [
-        item for item in resources
-        if item.get("ResourceType") == "AWS::BedrockAgentCore::RuntimeEndpoint"
-    ]
-    if len(endpoint_resources) > 1 or (endpoint_resources and endpoint_resources[0].get("LogicalResourceId") != "FaultyEndpoint"):
-        raise RuntimeError("agent stack has an unexpected RuntimeEndpoint owner")
-    endpoint_resource = endpoint_resources[0] if endpoint_resources else None
-    if endpoint_resource is not None:
-        expected_endpoint_arn = f"{runtime_arn}/runtime-endpoint/faulty"
-        if endpoint_resource.get("PhysicalResourceId") != expected_endpoint_arn:
-            raise RuntimeError("agent stack owns a foreign faulty endpoint")
-    return {
+    if any(item.get("ResourceType") == "AWS::BedrockAgentCore::RuntimeEndpoint" for item in resources):
+        raise RuntimeError("CloudFormation must not own a RuntimeEndpoint")
+    return outputs, {
         "stackId": stack.get("StackId"),
         "stackStatus": status,
         "runtimeId": runtime_id,
-        "runtimeArn": runtime_arn,
-        "legacyEndpointPresent": endpoint_resource is not None,
-        "legacyEndpointArn": endpoint_resource.get("PhysicalResourceId") if endpoint_resource else None,
+        "runtimeArn": _runtime_arn(runtime_id),
         "resourceCount": len(resources),
     }
 
 
-def preflight_faulty_reference(session: Any, *, require_rollback: bool = False) -> dict[str, Any]:
-    """Perform the complete read-only migration/reference preflight.
-
-    This is intentionally separate from :func:`setup_faulty_reference`: the
-    latter has a no-argument write entry point for the fixed workflow, while
-    migration can call this operation before removing the legacy CloudFormation
-    endpoint.  The function performs only native reads and returns identity and
-    digest evidence safe to retain in the cutover rollback record.  Set
-    ``require_rollback`` for the destructive migration gate; its default allows
-    a known endpoint/adapter version gap to be reported as a recoverable
-    partial publication after cutover.
-    """
+def preflight_faulty_reference(session: Any) -> dict[str, Any]:
+    """Check the fixed archive and deployed bindings without writing to AWS."""
     descriptor = _read_descriptor()
     _validate_descriptor(descriptor)
     region = getattr(session, "region_name", None)
@@ -1179,11 +1147,10 @@ def preflight_faulty_reference(session: Any, *, require_rollback: bool = False) 
         })
 
     cloudformation = session.client("cloudformation")
-    stack_outputs = _stack_outputs(cloudformation, descriptor["runtimeName"])
-    runtime_id = stack_outputs["RuntimeId"]
-    runtime_arn = _runtime_arn(runtime_id)
+    stack_outputs, stack = _reference_stack(cloudformation)
+    runtime_id = stack["runtimeId"]
+    runtime_arn = stack["runtimeArn"]
     expected_adapter_code_sha, adapter_code_source = _expected_adapter_code_sha(stack_outputs, descriptor)
-    stack = _preflight_stack(cloudformation, runtime_id, runtime_arn)
     control = session.client("bedrock-agentcore-control")
     current = _wait_read(
         lambda: control.get_agent_runtime(agentRuntimeId=runtime_id),
@@ -1209,7 +1176,7 @@ def preflight_faulty_reference(session: Any, *, require_rollback: bool = False) 
             raise RuntimeError("native faulty endpoint has an unresolved target version")
         serving_runtime = control.get_agent_runtime(agentRuntimeId=runtime_id, agentRuntimeVersion=live_version)
         if serving_runtime.get("agentRuntimeArn") != runtime_arn or serving_runtime.get("status") != "READY":
-            raise RuntimeError("native rollback Runtime version is not READY under the intended Runtime")
+            raise RuntimeError("serving Runtime version is not READY under the intended Runtime")
     else:
         live_version = None
         serving_runtime = None
@@ -1259,71 +1226,26 @@ def preflight_faulty_reference(session: Any, *, require_rollback: bool = False) 
     elif environment.get("AGENT_RUNTIME_ARN") != runtime_arn or environment.get("AGENT_ENDPOINT_NAME") != "faulty":
         raise RuntimeError("alarm adapter preflight is bound outside the fixed Runtime endpoint")
     adapter_version = environment.get("AGENT_RUNTIME_VERSION")
-    adapter_runtime = None
-    # Selector-mode adapters intentionally do not attest a candidate version;
-    # the native endpoint and its immutable Runtime readback are the binding.
-    # Legacy adapters still require their static version to match exactly.
-    adapter_version_matches = live_version is None or selector_mode or adapter_version == live_version
-    if live_version is not None and not adapter_version_matches:
-        # After a successful endpoint create/update, the adapter may still
-        # attest the prior valid immutable version because its configuration
-        # update was lost or failed.  This is a known, recoverable partial
-        # publication for the setup operation, but never a trusted rollback
-        # state for destructive legacy migration.
-        if not selector_mode:
-            if not isinstance(adapter_version, str) or not RUNTIME_VERSION_RE.fullmatch(adapter_version):
-                raise RuntimeError("alarm adapter preflight has no valid prior Runtime binding")
-            adapter_runtime = control.get_agent_runtime(
-                agentRuntimeId=runtime_id,
-                agentRuntimeVersion=adapter_version,
-            )
-            if adapter_runtime.get("agentRuntimeArn") != runtime_arn or adapter_runtime.get("status") != "READY":
-                raise RuntimeError("alarm adapter prior Runtime binding is not a READY immutable version")
-        if require_rollback:
-            raise RuntimeError("alarm adapter preflight has no legacy version for trusted rollback")
-    selector_binding_ready = bool(selector_mode and existing_endpoint is not None and serving_runtime is not None)
-    trusted_rollback_eligible = bool(
-        not selector_mode and existing_endpoint is not None and serving_runtime is not None and adapter_version_matches
-    )
-    trusted_rollback = {
-        "eligible": trusted_rollback_eligible,
-        "runtimeId": runtime_id,
-        "runtimeArn": runtime_arn,
-        "endpointArn": existing_endpoint.get("agentRuntimeEndpointArn") if existing_endpoint else None,
-        "runtimeVersion": live_version,
-        "adapterArn": adapter.get("FunctionArn"),
-        "adapterRevisionId": adapter.get("RevisionId"),
-        "adapterCodeSha256": adapter_code_sha,
-    }
     partial_binding = None
-    if existing_endpoint is not None and serving_runtime is not None and not adapter_version_matches:
+    if live_version is not None and not selector_mode and adapter_version != live_version:
+        # A previous attempt may have updated the endpoint but not the static adapter.
+        if not isinstance(adapter_version, str) or not RUNTIME_VERSION_RE.fullmatch(adapter_version):
+            raise RuntimeError("alarm adapter preflight has no valid prior Runtime binding")
+        adapter_runtime = control.get_agent_runtime(
+            agentRuntimeId=runtime_id,
+            agentRuntimeVersion=adapter_version,
+        )
+        if adapter_runtime.get("agentRuntimeArn") != runtime_arn or adapter_runtime.get("status") != "READY":
+            raise RuntimeError("alarm adapter prior Runtime binding is not a READY immutable version")
         partial_binding = {
             "endpointVersion": live_version,
             "adapterVersion": adapter_version,
-            "adapterRuntimeArn": adapter_runtime.get("agentRuntimeArn") if adapter_runtime else None,
-            "adapterRuntimeStatus": adapter_runtime.get("status") if adapter_runtime else None,
+            "adapterRuntimeArn": adapter_runtime.get("agentRuntimeArn"),
+            "adapterRuntimeStatus": adapter_runtime.get("status"),
             "needsAdapterUpdate": True,
         }
-    if require_rollback and selector_mode:
-        raise RuntimeError("selector router has no legacy version for trusted rollback")
-    if require_rollback and not trusted_rollback["eligible"]:
-        raise RuntimeError("trusted rollback preflight is incomplete")
-    rollback_runtime = serving_runtime or current
-    runtime_configuration = {
-        key: copy.deepcopy(rollback_runtime.get(key))
-        for key in (
-            "agentRuntimeArtifact",
-            "roleArn",
-            "environmentVariables",
-            "networkConfiguration",
-            "protocolConfiguration",
-            "lifecycleConfiguration",
-            "metadataConfiguration",
-        )
-        if key in rollback_runtime
-    }
     return {
-        "status": "ready" if (trusted_rollback["eligible"] or selector_binding_ready) else ("partial" if partial_binding else "already_detached"),
+        "status": "missing_endpoint" if existing_endpoint is None else ("partial" if partial_binding else "ready"),
         "account": identity.get("Account"),
         "region": REGION,
         "stack": stack,
@@ -1331,8 +1253,7 @@ def preflight_faulty_reference(session: Any, *, require_rollback: bool = False) 
             "runtimeId": runtime_id,
             "runtimeArn": runtime_arn,
             "status": current.get("status"),
-            "version": rollback_runtime.get("agentRuntimeVersion"),
-            "configuration": runtime_configuration,
+            "version": (serving_runtime or current).get("agentRuntimeVersion"),
         },
         "endpoint": {
             "present": existing_endpoint is not None,
@@ -1349,7 +1270,6 @@ def preflight_faulty_reference(session: Any, *, require_rollback: bool = False) 
             "tracing": adapter.get("TracingConfig", {}).get("Mode"),
         },
         "archive": archive,
-        "trustedRollback": trusted_rollback,
         "partialBinding": partial_binding,
         "referenceGeneration": rotation,
     }
@@ -1364,9 +1284,9 @@ def setup_faulty_reference(session: Any) -> dict[str, Any]:
     verified = _verified_inputs(session, descriptor)
 
     cloudformation = session.client("cloudformation")
-    stack_outputs = _stack_outputs(cloudformation, descriptor["runtimeName"])
-    runtime_id = stack_outputs["RuntimeId"]
-    runtime_arn = _runtime_arn(runtime_id)
+    stack_outputs, stack = _reference_stack(cloudformation)
+    runtime_id = stack["runtimeId"]
+    runtime_arn = stack["runtimeArn"]
     expected_adapter_code_sha, _adapter_code_source = _expected_adapter_code_sha(stack_outputs, descriptor)
     control = session.client("bedrock-agentcore-control")
     existing_endpoint = _read_existing_endpoint(control, runtime_id, descriptor["endpointName"])

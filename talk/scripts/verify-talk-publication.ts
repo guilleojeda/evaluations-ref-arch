@@ -6,7 +6,7 @@
  * The controller's native verifier is the authority for the AgentCore
  * publication.  This command only joins that verified tuple to the current
  * remote demo-deploy head, the protected GitHub approval, the immutable
- * Phase 20 receipt/review manifest, and the maintained qualification pointer.
+ * release receipt and review manifest, and the maintained qualification pointer.
  * It never selects an endpoint, changes a branch, publishes, or invokes the
  * agent. The JSON result is a small input fragment for the presenter's private session record.
  */
@@ -242,7 +242,7 @@ function runWithInput(command: string, args: string[], input: Uint8Array, label:
 }
 
 /**
- * Reuse the protected Phase 20 canonical identity verifier.  The operator
+ * Use the same identity check as the protected publisher.  The operator
  * path only needs the exact content-addressed index object, so it invokes the existing
  * `verify-manifest` CLI rather than copying its canonical JSON rules into
  * TypeScript.
@@ -289,7 +289,7 @@ export function parsePointer(value: unknown, expectedBucket?: string): Qualifica
     throw new TalkPublicationVerificationError("qualification pointer bucket differs from the fixed evidence bucket.");
   }
   if (!/^agent-evaluation\/phase18\/inputs\/[0-9a-f]{64}\/staging\.tar\.gz$/.test(pointer.s3Key)) {
-    throw new TalkPublicationVerificationError("qualification pointer does not identify the content-addressed Phase 18 staging archive.");
+    throw new TalkPublicationVerificationError("qualification pointer does not identify the staging archive identified by the input digest.");
   }
   if (pointer.s3Key.split("/")[3] !== pointer.sha256) {
     throw new TalkPublicationVerificationError("qualification pointer archive key differs from its digest.");

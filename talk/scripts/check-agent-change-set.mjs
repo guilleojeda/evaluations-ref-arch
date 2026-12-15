@@ -5,24 +5,14 @@ const STACK_NAME = "IncidentTriageDemoAgent";
 const STACK_ID = new RegExp(`^arn:aws:cloudformation:${ACCOUNT_REGION}:stack/${STACK_NAME}/[0-9a-f-]+$`, "i");
 const CHANGE_SET_ID = new RegExp(`^arn:aws:cloudformation:${ACCOUNT_REGION}:changeSet/[^/]+/[0-9a-f-]+$`, "i");
 const ENDPOINT_TYPE = "AWS::BedrockAgentCore::RuntimeEndpoint";
-// This is the physical ID read from the live Phase19 stack before the one-time
-// ownership transfer. It is intentionally data, not an ARN derived from the
-// desired template: the cutover must prove that CloudFormation is removing the
-// exact legacy resource it inspected.
-const LEGACY_ENDPOINT = {
-  logicalId: "FaultyEndpoint",
-  physicalId: "arn:aws:bedrock-agentcore:us-east-1:027224425948:runtime/IncidentTriageDemoAgent-7VWTOWDIs4/runtime-endpoint/faulty",
-  resourceType: ENDPOINT_TYPE,
-};
 
 let checkedTemplate;
 const cliArgs = process.argv.slice(2);
-const referenceCutover = cliArgs.includes("--reference-cutover");
 const infrastructureOnly = cliArgs.includes("--infrastructure-only");
-const positional = cliArgs.filter((arg) => arg !== "--reference-cutover" && arg !== "--infrastructure-only");
+const positional = cliArgs.filter((arg) => arg !== "--infrastructure-only");
 const templatePath = positional[0];
 try {
-  if (!templatePath || positional.length !== 1 || (referenceCutover && infrastructureOnly)) {
+  if (!templatePath || positional.length !== 1) {
     throw new Error();
   }
   checkedTemplate = JSON.parse(readFileSync(templatePath, "utf8"));
@@ -35,7 +25,7 @@ try {
 
 const resources = checkedTemplate.Resources;
 if (Object.values(resources).some((resource) => resource?.Type === ENDPOINT_TYPE)) {
-  console.error("Rejected agent change set: the checked post-cutover template must not own a RuntimeEndpoint");
+  console.error("Rejected agent change set: the checked template must not own a RuntimeEndpoint");
   process.exit(1);
 }
 
@@ -89,7 +79,6 @@ if (!description || typeof description !== "object" || Array.isArray(description
   if (!Array.isArray(changes)) {
     reject("the response has no complete Changes array");
   } else {
-    let legacyRemovals = 0;
     for (const entry of changes) {
       const resource = entry?.ResourceChange;
       if (!resource || typeof resource !== "object") {
@@ -113,13 +102,8 @@ if (!description || typeof description !== "object" || Array.isArray(description
         reject(`${logicalId} may be replaced (replacement ${JSON.stringify(resource.Replacement)})`);
       }
       if (action === "Remove") {
-        const exactLegacyRemoval = logicalId === LEGACY_ENDPOINT.logicalId &&
-          resource.ResourceType === LEGACY_ENDPOINT.resourceType &&
-          resource.PhysicalResourceId === LEGACY_ENDPOINT.physicalId &&
-          resource.Replacement === undefined;
-        if (!referenceCutover || !exactLegacyRemoval) reject(`${logicalId} removal is not an approved one-time legacy endpoint cutover`);
-        else legacyRemovals += 1;
-      } else if (logicalId === LEGACY_ENDPOINT.logicalId || resource.ResourceType === ENDPOINT_TYPE) {
+        reject(`${logicalId} removal is not allowed`);
+      } else if (logicalId === "FaultyEndpoint" || resource.ResourceType === ENDPOINT_TYPE) {
         reject(`${logicalId} must not add, modify, or repin the publisher-owned endpoint`);
       }
 
@@ -144,12 +128,9 @@ if (!description || typeof description !== "object" || Array.isArray(description
         }
       }
     }
-    if (legacyRemovals > 1) reject("the one-time reference cutover may remove at most one legacy endpoint");
   }
 }
 
 if (process.exitCode !== 1) {
-  console.log(referenceCutover
-    ? "Approved agent reference-cutover change set: only the exact legacy FaultyEndpoint may be removed"
-    : "Approved ordinary agent change set: publisher-owned endpoint and retained resources are protected");
+  console.log("Approved ordinary agent change set: publisher-owned endpoint and retained resources are protected");
 }

@@ -470,5 +470,5 @@ jq -e --arg revision "$GITHUB_SHA" \
   '.Metadata.sourcerevision == $revision and .CacheControl == "no-cache,max-age=0,must-revalidate"' <<<"$entry" >/dev/null
 {
   echo 'Published the checked app assembly and web entry'
-  jq -r '.Stacks[0].Outputs[] | "- \(.OutputKey) — \(.OutputValue)"' <<<"$stack_state"
+  jq -r '.Stacks[0].Outputs[] | "- \(.OutputKey) - \(.OutputValue)"' <<<"$stack_state"
 } >>"$GITHUB_STEP_SUMMARY"

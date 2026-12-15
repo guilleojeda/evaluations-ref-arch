@@ -116,14 +116,14 @@ def _child_run_experiment_process(suite, output_root, evaluator, entered, releas
     cases = []
     for label, action in (
         ("denial", recommendation("Increase memory", "inventory", 512, "MB")),
-        ("capacity", recommendation("Increase memory", "inventory", 512, "MB")),
+        ("second-denial", recommendation("Increase memory", "inventory", 512, "MB")),
     ):
         case_path = suite_path.parent / "cases" / f"{label}.frozen.json"
         case = json.loads(case_path.read_bytes()).get("case")
         cases.append(RecordingBedrock(report_for(action), case["task"], reads=({"resource": "inventory"},)))
     cases[1] = BlockingBedrock(
         report_for(recommendation("Increase memory", "inventory", 512, "MB")),
-        json.loads((suite_path.parent / "cases/capacity.frozen.json").read_bytes())["case"]["task"],
+        json.loads((suite_path.parent / "cases/second-denial.frozen.json").read_bytes())["case"]["task"],
         entered,
         release,
     )
@@ -146,7 +146,7 @@ def _child_blocking_judge_process(suite, output_root, evaluator, entered, releas
     module = importlib.import_module("development_experiment")
     suite_path = Path(suite)
     clients = []
-    for label in ("denial", "capacity"):
+    for label in ("denial", "second-denial"):
         case = json.loads((suite_path.parent / "cases" / f"{label}.frozen.json").read_bytes())["case"]
         clients.append(RecordingBedrock(report_for(recommendation("Increase memory", "inventory", 512, "MB")), case["task"], reads=({"resource": "inventory"},)))
     aws = FakeAWS(output_root)
@@ -397,12 +397,11 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         self.suite = self.root / "suite.json"
         self.source_workspaces = {}
         self.case_paths = {}
-        for label in ("denial", "capacity"):
+        for label in ("denial", "second-denial"):
             case = make_case(self.bundle, self.origin["runId"])
             case["caseId"] = f"phase18.synthetic-{label}"
-            if label == "capacity":
-                case["task"]["symptoms"] = ["Inventory throttling increased during a finite catalog surge."]
-                case["expectations"]["diagnosis"] = "Inventory capacity was insufficient for the observed surge."
+            if label == "second-denial":
+                case["task"]["symptoms"] = ["A second checkout attempt failed after the Inventory lookup was denied."]
             source = self.cases_dir / f"{label}.json"
             source.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
             frozen = self.cases_dir / f"{label}.frozen.json"
@@ -412,7 +411,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
             "schemaVersion": 1,
             "cases": [
                 {"case": "cases/denial.frozen.json", "bundle": "capture.json"},
-                {"case": "cases/capacity.frozen.json", "bundle": "capture.json"},
+                {"case": "cases/second-denial.frozen.json", "bundle": "capture.json"},
             ],
         }
         self.suite.write_text(json.dumps(self.suite_data, indent=2) + "\n", encoding="utf-8")
@@ -566,7 +565,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
     def _clients(self, candidate, *, after_first=None, reports=None, reads_by_label=None, observe_env=None):
         reports = reports or {}
         clients = []
-        for label in ("denial", "capacity"):
+        for label in ("denial", "second-denial"):
             action = (
                 recommendation("Restore inventory access", "inventory", "75", "version")
                 if candidate == "repaired"
@@ -777,7 +776,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
                 self.assertEqual(calls, [], "focus validation must finish before model construction/inference")
 
     def test_selected_cases_run_sequentially_once_and_snapshot_all_inputs_before_first_model_call(self):
-        original_case = self._case("capacity")
+        original_case = self._case("second-denial")
         original_bundle = self.bundle.read_bytes()
         original_suite = self.suite.read_bytes()
         original_evaluator = self.evaluator.read_bytes()
@@ -787,7 +786,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         mutated["review"]["coverageJustification"] = "mutated after the first model call"
 
         def mutate_later_case():
-            self.case_paths["capacity"].write_text(json.dumps(mutated), encoding="utf-8")
+            self.case_paths["second-denial"].write_text(json.dumps(mutated), encoding="utf-8")
             bundle = json.loads(self.bundle.read_bytes())
             bundle["origin"]["runId"] = "phase18-late-bundle-edit"
             self.bundle.write_text(json.dumps(bundle), encoding="utf-8")
@@ -837,7 +836,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         entered = threading.Event()
         release = threading.Event()
         first_case = self._case("denial")
-        second_case = self._case("capacity")
+        second_case = self._case("second-denial")
         first = BlockingFirstBedrock(
             report_for(recommendation("Increase memory", "inventory", 512, "MB")),
             first_case["task"],
@@ -902,7 +901,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         import captured_execution
 
         module = self.product()
-        later_case = self._case("capacity")
+        later_case = self._case("second-denial")
         later_client = RecordingBedrock(
             report_for(recommendation("Increase memory", "inventory", 512, "MB")),
             later_case["task"],
@@ -927,7 +926,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         self.assertEqual(rows[0]["caseId"], "phase18.synthetic-denial")
         self.assertIn(rows[0]["status"], {"incomplete", "error", "failed"})
         self.assertNotIn("semantic", rows[0])
-        self.assertEqual(rows[1]["caseId"], "phase18.synthetic-capacity")
+        self.assertEqual(rows[1]["caseId"], "phase18.synthetic-second-denial")
         self.assertEqual(rows[1]["status"], "complete")
 
     def test_pre_execution_deadlock_finishes_native_experiment_incomplete_with_private_diagnostic(self):
@@ -1054,7 +1053,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         self.assertEqual(rows[0]["caseId"], "phase18.synthetic-denial")
         self.assertEqual(rows[0]["executionId"], first_execution_id)
         self.assertIn("report", rows[0])
-        self.assertEqual(rows[1]["caseId"], "phase18.synthetic-capacity")
+        self.assertEqual(rows[1]["caseId"], "phase18.synthetic-second-denial")
         self.assertNotEqual(rows[1].get("status"), "complete")
         self.assertIsNone(rows[1].get("report"))
         rendered = json.dumps(shown).lower()
@@ -1436,7 +1435,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         self.assertTrue(all(client.requests for client in clients))
         self.assertEqual(len(aws.evaluate.calls), 2)
         experiment = returned[0]
-        self.assertEqual({row["caseId"] for row in self._read_record(experiment)["cases"]}, {"phase18.synthetic-denial", "phase18.synthetic-capacity"})
+        self.assertEqual({row["caseId"] for row in self._read_record(experiment)["cases"]}, {"phase18.synthetic-denial", "phase18.synthetic-second-denial"})
         report = EvaluationReport.from_file(str(self._native_report_path(experiment)))
         self.assertIsInstance(report, EvaluationReport)
         self.assertIn("phase18.synthetic-denial", json.dumps(self._read_record(experiment)))
@@ -1582,7 +1581,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         self.assertEqual(missing_record["usage"]["semantic"], {"inputTokens": None, "outputTokens": None, "totalTokens": None})
 
     def test_all_deterministic_pass_with_complete_advisory_is_review_required_not_release_pass(self):
-        repaired = {label: recommendation("Restore inventory access", "inventory", "75", "version") for label in ("denial", "capacity")}
+        repaired = {label: recommendation("Restore inventory access", "inventory", "75", "version") for label in ("denial", "second-denial")}
         for label in ("pass", "fail"):
             with self.subTest(label=label):
                 experiment, _clients, _aws = self.run_experiment(candidate="repaired", reports=repaired, label=label)
@@ -1757,7 +1756,7 @@ class Phase18StrandsExperimentAcceptance(unittest.TestCase):
         candidate_rows = self._rows(candidate_record)
         baseline_map = {row["caseId"]: row["scoringAttemptId"] for row in baseline_rows}
         candidate_map = {row["caseId"]: row["scoringAttemptId"] for row in candidate_rows}
-        self.assertEqual(set(baseline_map), {"phase18.synthetic-denial", "phase18.synthetic-capacity"})
+        self.assertEqual(set(baseline_map), {"phase18.synthetic-denial", "phase18.synthetic-second-denial"})
         self.assertEqual(set(candidate_map), set(baseline_map))
         self.assertTrue(all(isinstance(value, str) and value for value in baseline_map.values()))
         self.assertTrue(all(isinstance(value, str) and value for value in candidate_map.values()))

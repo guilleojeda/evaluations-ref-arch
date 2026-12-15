@@ -155,10 +155,7 @@ export class AgentStack extends DemoStack {
       },
     });
     runtime.node.addDependency(runtimeRole);
-    // The named endpoint is publisher-owned after the one-time Phase19
-    // cutover.  Keep its stable ARN derivation for adapter/controller
-    // bindings, but do not let ordinary CloudFormation releases create,
-    // repin, or delete the native endpoint.
+    // Only the publishers manage endpoints. The adapter and controller need their ARNs.
     const endpointArns = [
       `${runtime.attrAgentRuntimeArn}/runtime-endpoint/faulty`,
       `${runtime.attrAgentRuntimeArn}/runtime-endpoint/repaired`,

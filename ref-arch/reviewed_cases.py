@@ -2,7 +2,7 @@
 
 The reviewed case is deliberately a local JSON boundary.  It keeps the
 presenter's task separate from evaluator-only expectations, binds the case to
-the exact verified Phase 13 capture and originating alarm, and emits only the
+the verified capture and originating alarm, and emits only the
 public task when a frozen case is handed to a candidate.
 
 This module does not create AWS clients.  A bundle must be staged first and is

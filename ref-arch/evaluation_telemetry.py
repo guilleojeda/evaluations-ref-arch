@@ -298,11 +298,6 @@ def _json_payload(text: str, label: str) -> Any:
         raise TelemetryIncomplete(f"{label} is not complete JSON") from exc
 
 
-def _payload_from_event(span: Mapping[str, Any], name: str) -> Any:
-    text = _event_text(span, name, "message" if name == "gen_ai.choice" else "content")
-    return _json_payload(text, f"{name} payload")
-
-
 def _json_equivalent(left: Any, right: Any) -> bool:
     try:
         return _json_bytes(left) == _json_bytes(right)

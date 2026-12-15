@@ -62,15 +62,6 @@ button:disabled, input:disabled, select:disabled {
 
 .page-header > div { max-width: 720px; }
 
-.eyebrow {
-  color: var(--accent);
-  font-size: 0.7rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  margin: 0 0 8px;
-  text-transform: uppercase;
-}
-
 h1, h2, h3, p { margin-top: 0; }
 
 h1 {
@@ -135,18 +126,6 @@ h3 {
   display: block;
   height: 7px;
   width: 7px;
-}
-
-.status-dot-success {
-  background: var(--success-bg);
-  border-color: var(--success-line);
-  color: var(--success);
-}
-
-.status-dot-warning {
-  background: var(--warning-bg);
-  border-color: var(--warning-line);
-  color: var(--warning);
 }
 
 .status-dot-neutral {
@@ -331,14 +310,6 @@ dd {
   color: var(--error);
   font-size: 0.88rem;
 }
-
-.empty-state {
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  padding: 14px;
-}
-
-.empty-state p:last-child { margin-bottom: 0; }
 
 .checkout-form {
   align-items: end;

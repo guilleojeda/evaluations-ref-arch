@@ -185,36 +185,18 @@ read_live_adapter_binding() {
 }
 
 read_bootstrap_binding() {
-  local parameter_enabled parameter_bucket parameter_key parameter_revision parameter_digest
-  parameter_enabled="$(stack_parameter PublishedRuntimeBootstrapEnabled <<<"$stack_state")"
-  parameter_bucket="$(stack_parameter PublishedRuntimeAssetBucket <<<"$stack_state")"
-  parameter_key="$(stack_parameter PublishedRuntimeAssetKey <<<"$stack_state")"
-  parameter_revision="$(stack_parameter PublishedRuntimeCodeRevision <<<"$stack_state")"
-  parameter_digest="$(stack_parameter PublishedRuntimeArtifactDigest <<<"$stack_state")"
-  if [[ "$parameter_enabled" == true &&
-        -n "$parameter_bucket$parameter_key$parameter_revision$parameter_digest" ]]; then
-    bootstrap_runtime_enabled=true
-    bootstrap_runtime_asset_bucket="$parameter_bucket"
-    bootstrap_runtime_asset_key="$parameter_key"
-    bootstrap_runtime_code_revision="$parameter_revision"
-    bootstrap_runtime_artifact_digest="$parameter_digest"
-    return 0
-  fi
-  # Before the first ordinary post-cutover update, these parameters do not
-  # exist on the legacy stack. Its outputs are the read-back of the deployed
-  # Runtime bootstrap artifact and are safe to carry into the new parameters.
-  bootstrap_runtime_asset_bucket="${PHASE0_ASSET_BUCKET:-}"
-  bootstrap_runtime_asset_key="$(stack_output RuntimeAssetObjectKey <<<"$stack_state")"
-  bootstrap_runtime_code_revision="$(stack_output SourceRevision <<<"$stack_state")"
-  bootstrap_runtime_artifact_digest="$(stack_output RuntimeArtifactSha256 <<<"$stack_state")"
-  [[ "$bootstrap_runtime_asset_bucket" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ &&
-     "$bootstrap_runtime_asset_key" != *[[:space:]]* &&
+  bootstrap_runtime_asset_bucket="$(stack_parameter PublishedRuntimeAssetBucket <<<"$stack_state")"
+  bootstrap_runtime_asset_key="$(stack_parameter PublishedRuntimeAssetKey <<<"$stack_state")"
+  bootstrap_runtime_code_revision="$(stack_parameter PublishedRuntimeCodeRevision <<<"$stack_state")"
+  bootstrap_runtime_artifact_digest="$(stack_parameter PublishedRuntimeArtifactDigest <<<"$stack_state")"
+  [[ "$(stack_parameter PublishedRuntimeBootstrapEnabled <<<"$stack_state")" == true &&
+     "$bootstrap_runtime_asset_bucket" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ &&
+     -n "$bootstrap_runtime_asset_key" && "$bootstrap_runtime_asset_key" != *[[:space:]]* &&
      "$bootstrap_runtime_code_revision" =~ ^[a-f0-9]{40}$ &&
      "$bootstrap_runtime_artifact_digest" =~ ^[a-f0-9]{64}$ ]] || {
     echo "Agent stack does not expose a complete deployed Runtime bootstrap tuple" >&2
     return 1
   }
-  bootstrap_runtime_enabled=true
 }
 
 verify_outputs() {
@@ -341,30 +323,11 @@ if [[ "$fixed_bootstrap" == true && "$fresh_stack" == false ]]; then
   exit 0
 fi
 
-# The first ordinary post-cutover source push must not execute the endpoint
-# removal. It leaves the serving publication untouched and succeeds as a
-# visible deferral; the explicit maintenance lane performs the inspected
-# one-time change set later.
-if [[ "$status" != ABSENT && "$status" != REVIEW_IN_PROGRESS ]]; then
-  legacy_resources_error="$RUNNER_TEMP/agent-resources.error"
-  if ! legacy_resources="$(deploy_aws cloudformation list-stack-resources --stack-name "$stack" --output json 2>"$legacy_resources_error")"; then
-    cat "$legacy_resources_error" >&2
-    exit 1
-  fi
-  legacy_physical_id="$(jq -r '.StackResourceSummaries[]? | select(.LogicalResourceId == "FaultyEndpoint" and .ResourceType == "AWS::BedrockAgentCore::RuntimeEndpoint") | .PhysicalResourceId' <<<"$legacy_resources")"
-  if [[ -n "$legacy_physical_id" ]]; then
-    jq -cn --arg stack "$stack" --arg physicalId "$legacy_physical_id" \
-      '{status:"deferred",reason:"legacy_endpoint_managed",stack:$stack,logicalResourceId:"FaultyEndpoint",physicalResourceId:$physicalId}'
-    exit 0
-  fi
-fi
-
 if [[ "$infrastructure_only" == true ]]; then
   # Stack/adapter-only reconciliation may carry the existing published
   # Runtime/bootstrap tuple, but it cannot create a fresh stack or package a
   # new unchecked Runtime ZIP. The explicit fixed reference setup owns the
-  # first stack and initial Runtime asset. Legacy endpoint ownership is
-  # handled by the deferred branch above, preserving its fixed setup order.
+  # first stack and initial Runtime asset.
   [[ "$fresh_stack" == false || "$fixed_bootstrap" == true ]] || {
     echo "Agent infrastructure-only release requires the fixed reference setup on a fresh stack" >&2
     exit 1
@@ -554,4 +517,4 @@ else
   verify_selector_adapter_binding
 fi
 verify_outputs
-jq -r '.Stacks[0].Outputs[] | "- \(.OutputKey) — \(.OutputValue)"' <<<"$stack_state" >>"$GITHUB_STEP_SUMMARY"
+jq -r '.Stacks[0].Outputs[] | "- \(.OutputKey) - \(.OutputValue)"' <<<"$stack_state" >>"$GITHUB_STEP_SUMMARY"
