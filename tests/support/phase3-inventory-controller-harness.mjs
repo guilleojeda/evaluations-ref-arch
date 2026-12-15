@@ -839,7 +839,9 @@ export async function awsProtocol(request, body) {
 export async function startAwsServer() {
   const server = http.createServer(async (request, response) => {
     try {
-      const result = await awsProtocol(request, await requestBody(request));
+      const body = await requestBody(request);
+      if (await fixture.interceptRequest?.(request, body, response)) return;
+      const result = await awsProtocol(request, body);
       if (result.__error) {
         if (result.__errorProtocol === 'iam') {
           response.writeHead(400, { 'content-type': 'text/xml' });
