@@ -158,6 +158,41 @@ class NativeDenialContractTests(unittest.TestCase):
             with self.assertRaises(self.runner.strands_denial_io.InputMismatch):
                 self.runner.strands_denial_io.load_inputs(scenario, trace)
 
+    def test_earlier_span_may_omit_session_but_must_not_conflict(self):
+        with TemporaryDirectory() as directory:
+            scenario, trace = write_inputs(Path(directory))
+            spans = json.loads(trace.read_text())
+            earlier = {"name": "tool", "traceId": "trace-1", "attributes": {}}
+            spans.insert(0, earlier)
+            trace.write_text(json.dumps(spans))
+            self.assertEqual(self.runner.strands_denial_io.load_inputs(scenario, trace)["spanCount"], 2)
+            earlier["attributes"]["session.id"] = "another-session"
+            trace.write_text(json.dumps(spans))
+            with patch.object(self.runner, "create_agent") as create:
+                with self.assertRaisesRegex(self.runner.strands_denial_io.InputMismatch, "session"):
+                    self.runner.run_experiment(scenario, trace)
+                create.assert_not_called()
+
+    def test_completed_reply_must_arrive_before_deadline_without_cancellation(self):
+        with TemporaryDirectory() as directory:
+            scenario, trace = write_inputs(Path(directory))
+            expected = json.loads(scenario.read_text())["metadata"]["expected_recommendation"]
+            recommendation = SimpleNamespace(model_dump=lambda **kwargs: expected)
+
+            def reply(*args, cancel_signal, **kwargs):
+                if cancelled:
+                    cancel_signal.set()
+                return SimpleNamespace(structured_output=SimpleNamespace(recommendation=recommendation))
+
+            for elapsed, cancelled, code in [(239, False, 0), (240, False, 2), (241, False, 2), (1, True, 2)]:
+                result = Path(directory) / f"receipt-{elapsed}.json"
+                with self.subTest(elapsed=elapsed), patch.object(self.runner, "monotonic", side_effect=[0, elapsed]), \
+                     patch.object(self.runner, "create_agent", return_value=(reply, None)):
+                    status = self.runner.main(["--scenario", str(scenario), "--trace", str(trace),
+                                               "--result", str(result), "--safe-output"])
+                    self.assertEqual(status, code)
+                    self.assertEqual(json.loads(result.read_text())["status"], "pass" if code == 0 else "incomplete")
+
     def test_mismatched_source_session_is_incomplete_input(self):
         with TemporaryDirectory() as directory:
             scenario, trace = write_inputs(Path(directory))
