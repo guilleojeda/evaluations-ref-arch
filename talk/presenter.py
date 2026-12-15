@@ -376,6 +376,9 @@ def resolve_hosted_inputs(
             "alarmReader": lambda timeout: boundary.alarm_reader(
                 timeout_seconds=timeout
             ),
+            "metricReader": lambda alarm, start_time, timeout: boundary.metric_statistics(
+                alarm, start_time, timeout_seconds=timeout
+            ),
             "evaluator": evaluator,
             "faultyBinding": boundary.archived_faulty_binding(publications["faulty"]),
             "repairedReceipt": boundary.repaired_receipt(
@@ -389,14 +392,14 @@ def resolve_hosted_inputs(
         raise PresenterError(f"read-only AWS preflight failed: {error}") from error
     if not isinstance(value, Mapping):
         raise PresenterError("AWS presenter boundary returned no input mapping")
-    required = ("account", "region", "controllerOrigin", "appOrigin", "controllerTransport", "appTransport", "publications", "native", "nativeReader", "alarmReader")
+    required = ("account", "region", "controllerOrigin", "appOrigin", "controllerTransport", "appTransport", "publications", "native", "nativeReader", "alarmReader", "metricReader")
     missing = [key for key in required if key not in value]
     if missing:
         raise PresenterError(f"AWS presenter boundary omitted {', '.join(missing)}")
     if value.get("region") != region or value.get("account") != EXPECTED_ACCOUNT:
         raise PresenterError("AWS presenter boundary returned an unapproved account or region")
-    if not callable(value.get("nativeReader")) or not callable(value.get("alarmReader")):
-        raise PresenterError("AWS presenter boundary must provide nativeReader and alarmReader callables")
+    if not callable(value.get("nativeReader")) or not callable(value.get("alarmReader")) or not callable(value.get("metricReader")):
+        raise PresenterError("AWS presenter boundary must provide nativeReader, alarmReader and metricReader callables")
     return value
 
 
@@ -951,7 +954,14 @@ def _cleanup(args: argparse.Namespace, root: Path, session: Path) -> dict[str, A
         last_configuration.get("kind"), last_configuration.get("status")
     ) == ("recover", "completed"):
         recover_action = last_configuration
-    hosted.settle_cleanup_alarm(session, recover_action, app, inputs["alarmReader"], args.recovery_window)
+    hosted.settle_cleanup_alarm(
+        session,
+        recover_action,
+        app,
+        inputs["alarmReader"],
+        args.recovery_window,
+        inputs.get("metricReader"),
+    )
     observation = hosted.collect_observation(
         controller, app, max_alarm_age_seconds=args.max_alarm_age, allow_alarm_failure=True
     )

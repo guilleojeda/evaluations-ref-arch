@@ -43,6 +43,13 @@ After writes are settled, verify all of the following independently:
 - the native alarm is `OK`, with a current eligible datapoint; and
 - no writer remains active.
 
+When a completed Recover leaves the alarm at `OK` but its state transition is
+still older than the Recover boundary, cleanup reads the alarm's exact
+configured API Gateway 5xx metric. It accepts only the latest completed
+post-boundary 60-second period with positive `SampleCount` and zero `Sum`.
+Missing, stale, or newer-error metric data remains pending; this read does not
+rewrite `StateReasonData` or extend the cleanup cutoff.
+
 If access is still denied or an action left incomplete work, use the existing
 controller Recover operation and save its verification checkout. A Recover
 readback is not a substitute for the original failed request. If a Reset ended

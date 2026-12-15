@@ -512,6 +512,83 @@ def native_healthy_bucket_after(alarm: Mapping[str, Any], boundary: dt.datetime,
     return None
 
 
+def _native_ok_transition_before(alarm: Mapping[str, Any], boundary: dt.datetime) -> bool:
+    """Identify an unchanged OK state without weakening transition checks."""
+    if isinstance(alarm.get("alarm"), Mapping):
+        return _native_ok_transition_before(alarm["alarm"], boundary)
+    if alarm.get("StateValue") != "OK":
+        return False
+    try:
+        transition = parse_time(alarm.get("StateTransitionedTimestamp"), "stage alarm transition")
+    except (AttributeError, TypeError, ValueError, PreparationError):
+        return False
+    return transition < boundary
+
+
+def metric_healthy_bucket_after(
+    metric: Mapping[str, Any], boundary: dt.datetime, now: dt.datetime
+) -> str | None:
+    """Accept only the latest completed post-boundary metric period.
+
+    CloudWatch can return a zero ``Sum`` without useful traffic.  A positive
+    ``SampleCount`` is therefore required, and a newer completed error point
+    wins over an older zero point.  This helper never changes an alarm row or
+    manufactures ``StateReasonData``.
+    """
+    if isinstance(metric.get("metric"), Mapping):
+        return metric_healthy_bucket_after(metric["metric"], boundary, now)
+    if metric.get("Period") != 60:
+        return None
+    datapoints = metric.get("Datapoints")
+    if not isinstance(datapoints, list):
+        return None
+    completed: list[tuple[dt.datetime, Mapping[str, Any]]] = []
+    for point in datapoints:
+        if not isinstance(point, Mapping):
+            continue
+        try:
+            bucket = parse_time(point.get("Timestamp"), "native metric bucket")
+        except (AttributeError, TypeError, ValueError, PreparationError):
+            continue
+        if bucket < boundary or bucket + dt.timedelta(seconds=60) > now:
+            continue
+        completed.append((bucket, point))
+    if not completed:
+        return None
+    latest_bucket = max(bucket for bucket, _point in completed)
+    latest = [point for bucket, point in completed if bucket == latest_bucket]
+    if len(latest) != 1:
+        return None
+    sample_count = latest[0].get("SampleCount")
+    errors = latest[0].get("Sum")
+    if (
+        type(sample_count) not in (int, float)
+        or not math.isfinite(float(sample_count))
+        or sample_count <= 0
+        or type(errors) not in (int, float)
+        or not math.isfinite(float(errors))
+        or errors != 0
+    ):
+        return None
+    return latest_bucket.isoformat()
+
+
+def _metric_fallback_bucket(
+    alarm: Mapping[str, Any],
+    boundary: dt.datetime,
+    metric_reader: Callable[[Mapping[str, Any], dt.datetime, float], Mapping[str, Any]] | None,
+    timeout_seconds: float,
+    now: dt.datetime,
+) -> str | None:
+    if metric_reader is None or not _native_ok_transition_before(alarm, boundary):
+        return None
+    try:
+        metric = metric_reader(alarm, boundary, timeout_seconds)
+    except (OSError, TimeoutError) as error:
+        raise PreparationError("native stage metric read failed") from error
+    return metric_healthy_bucket_after(metric, boundary, now)
+
+
 def read_with_timeout(reader: Reader, path: str, timeout_seconds: float) -> dict[str, Any]:
     return reader.get(path, timeout=timeout_seconds) if isinstance(reader, HttpTransport) else reader.get(path)
 
@@ -535,6 +612,26 @@ def wait_for_native_alarm_ok(
     keep_catalog_active: Reader | None = None,
     now: Callable[[], dt.datetime] | None = None,
 ) -> Mapping[str, Any]:
+    return _wait_for_native_alarm_ok_with_bucket(
+        reader,
+        timeout_seconds=timeout_seconds,
+        sleep=sleep,
+        eligible_after=eligible_after,
+        keep_catalog_active=keep_catalog_active,
+        now=now,
+    )[0]
+
+
+def _wait_for_native_alarm_ok_with_bucket(
+    reader: Callable[[float], Mapping[str, Any]] | Callable[[], Mapping[str, Any]],
+    *,
+    timeout_seconds: float = 60.0,
+    sleep: Callable[[float], None] | None = None,
+    eligible_after: dt.datetime | None = None,
+    keep_catalog_active: Reader | None = None,
+    now: Callable[[], dt.datetime] | None = None,
+    metric_reader: Callable[[Mapping[str, Any], dt.datetime, float], Mapping[str, Any]] | None = None,
+) -> tuple[Mapping[str, Any], str | None]:
     """Bounded read-only native alarm wait; never changes hosted state."""
     if timeout_seconds <= 0 or not math.isfinite(timeout_seconds):
         raise PreparationError("native alarm timeout must be positive and finite")
@@ -553,10 +650,20 @@ def wait_for_native_alarm_ok(
         except (OSError, TimeoutError) as error:
             raise PreparationError("native alarm read failed") from error
         last = mapping(value, "native alarm readback")
-        if _alarm_state(last) == "OK" and (
-            eligible_after is None or native_healthy_bucket_after(last, eligible_after, wall_time())
-        ):
-            return last
+        if _alarm_state(last) == "OK":
+            current_time = wall_time()
+            bucket = (
+                native_healthy_bucket_after(last, eligible_after, current_time)
+                if eligible_after is not None
+                else None
+            )
+            if eligible_after is None or bucket:
+                return last, bucket
+            metric_bucket = _metric_fallback_bucket(
+                last, eligible_after, metric_reader, remaining, wall_time()
+            )
+            if metric_bucket:
+                return last, metric_bucket
         if clock() >= deadline:
             raise PreparationError(f"native alarm did not confirm a healthy datapoint before the read-only timeout (last state {_alarm_state(last)!r})")
         if keep_catalog_active is not None:
@@ -564,7 +671,7 @@ def wait_for_native_alarm_ok(
         pause(min(10.0, max(0.01, deadline - clock())))
 
 
-def settle_cleanup_alarm(directory, recovery, app, alarm_reader, recovery_window):
+def settle_cleanup_alarm(directory, recovery, app, alarm_reader, recovery_window, metric_reader=None):
     """For a verified Recover, require eligible CloudWatch data before selection."""
     path = directory / "cleanup-alarm.json"
     saved = load_json(path, "cleanup alarm journal") if path.exists() else None
@@ -585,13 +692,24 @@ def settle_cleanup_alarm(directory, recovery, app, alarm_reader, recovery_window
     remaining = (parse_time(saved["deadlineAt"], "cleanup alarm cutoff") - now).total_seconds()
     if remaining <= 0:
         alarm = alarm_reader(5.0)
-        if not native_healthy_bucket_after(alarm, boundary, dt.datetime.now(dt.timezone.utc)):
+        now = dt.datetime.now(dt.timezone.utc)
+        bucket = native_healthy_bucket_after(alarm, boundary, now)
+        if bucket is None:
+            bucket = _metric_fallback_bucket(
+                alarm, boundary, metric_reader, 5.0, dt.datetime.now(dt.timezone.utc)
+            )
+        if bucket is None:
             raise CatalogRecoveryCutoff("Cleanup could not confirm a healthy alarm datapoint. Verify the alarm and resume the same cleanup session.", saved)
     else:
-        alarm = wait_for_native_alarm_ok(alarm_reader, timeout_seconds=remaining,
-                                         eligible_after=boundary, keep_catalog_active=app)
+        alarm, bucket = _wait_for_native_alarm_ok_with_bucket(
+            alarm_reader,
+            timeout_seconds=remaining,
+            eligible_after=boundary,
+            keep_catalog_active=app,
+            metric_reader=metric_reader,
+        )
     saved["status"] = "verified"
-    saved["evaluatedBucket"] = native_healthy_bucket_after(alarm, boundary, dt.datetime.now(dt.timezone.utc))
+    saved["evaluatedBucket"] = bucket
     write_private(path, saved)
     return alarm
 
