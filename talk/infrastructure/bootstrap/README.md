@@ -35,7 +35,7 @@ target-specific identities and private inputs:
   versioned receipts, telemetry paths, model IDs, and evaluation-role grants
   at the target account. Store them in the target account's private paths. The
   [preparation and resume sequence](../../READY.md)
-  owns archive receipts. [`phase0-cfn-execution-policy.yaml`](phase0-cfn-execution-policy.yaml)
+  owns archive receipts. [`cfn-execution-policy.yaml`](cfn-execution-policy.yaml)
   owns scoped AWS grants.
 - [ ] **Published endpoints:** Read the target Runtime, `faulty`/`repaired`
   endpoint ARNs and numbered versions, adapter binding, and publication rows
@@ -53,7 +53,7 @@ target-specific identities and private inputs:
 
 The setup has three deliberately separate layers:
 
-1. `phase0-cfn-execution-policy.yaml` creates the managed policies
+1. `cfn-execution-policy.yaml` creates the managed policies
    `IncidentTriageDemoBootstrapCfnExecution`,
    `IncidentTriageDemoControllerCfnExecution`,
    `IncidentTriageDemoPhase3CfnExecution`,
@@ -204,7 +204,7 @@ aws cloudformation deploy \
   --profile "$AWS_PROFILE" \
   --region "$AWS_REGION" \
   --stack-name IncidentTriageDemoBootstrapPolicy \
-  --template-file talk/infrastructure/bootstrap/phase0-cfn-execution-policy.yaml \
+  --template-file talk/infrastructure/bootstrap/cfn-execution-policy.yaml \
   --capabilities CAPABILITY_NAMED_IAM \
   --no-fail-on-empty-changeset
 ```
@@ -411,7 +411,7 @@ Run these checks from the repository root before handoff:
 
 ```sh
 cfn-lint talk/infrastructure/bootstrap/github-iam.yaml \
-  talk/infrastructure/bootstrap/phase0-cfn-execution-policy.yaml
+  talk/infrastructure/bootstrap/cfn-execution-policy.yaml
 ```
 
 The templates are intentionally independent of CDK application code and AWS

@@ -163,7 +163,7 @@ def _zip_member_destination(root: Path, member: zipfile.ZipInfo) -> Path:
 
 
 def _prompt_digest(path: Path) -> str:
-    module_name = f"_phase20_package_prompt_{uuid.uuid4().hex}"
+    module_name = f"_package_prompt_{uuid.uuid4().hex}"
     spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
         raise ValueError("packaged prompt cannot be loaded")
@@ -193,7 +193,7 @@ def _extract_runtime_package(runtime_zip: str | Path) -> Any:
     except OSError as exc:
         raise ValueError("Runtime ZIP is unreadable") from exc
     archive_sha256 = _bytes_digest(archive_bytes)
-    with tempfile.TemporaryDirectory(prefix="phase20-runtime-package-") as temporary_name:
+    with tempfile.TemporaryDirectory(prefix="runtime-package-") as temporary_name:
         root = Path(temporary_name) / "runtime"
         root.mkdir(mode=0o700)
         try:
@@ -378,7 +378,7 @@ def _locked_runtime_compatible(dependencies: Mapping[str, bytes]) -> None:
         from packaging.markers import default_environment
     except ImportError as exc:
         raise ValueError("runtime compatibility checker is unavailable") from exc
-    with tempfile.TemporaryDirectory(prefix="phase18-runtime-lock-") as temporary_name:
+    with tempfile.TemporaryDirectory(prefix="runtime-lock-") as temporary_name:
         temporary = Path(temporary_name)
         (temporary / "pyproject.toml").write_bytes(dependencies["agent/pyproject.toml"])
         (temporary / "uv.lock").write_bytes(dependencies["agent/uv.lock"])
@@ -429,8 +429,8 @@ def _verify_prompt_snapshot(source: Mapping[str, bytes], identity: Mapping[str, 
     expected = manifest.get("promptSha256") if isinstance(manifest, Mapping) else None
     if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
         raise ValueError("selected source prompt digest is missing")
-    module_name = f"_phase18_prompt_{uuid.uuid4().hex}"
-    prompt_path = Path(tempfile.mkdtemp(prefix="phase18-prompt-")) / "prompt.py"
+    module_name = f"_experiment_prompt_{uuid.uuid4().hex}"
+    prompt_path = Path(tempfile.mkdtemp(prefix="experiment-prompt-")) / "prompt.py"
     try:
         prompt_path.write_bytes(prompt_raw)
         spec = importlib.util.spec_from_file_location(module_name, prompt_path)
@@ -655,7 +655,7 @@ def _frozen_tooling_scope(directory: Path):
     """Load the accepted tooling closure while retaining SDK/OTel identities."""
 
     saved = {name: sys.modules.get(name) for name in _FROZEN_MODULES}
-    driver_name = f"_phase18_frozen_driver_{uuid.uuid4().hex}"
+    driver_name = f"_frozen_driver_{uuid.uuid4().hex}"
     try:
         for name in _FROZEN_MODULES:
             sys.modules.pop(name, None)
@@ -1466,7 +1466,7 @@ def run_package_experiment(
     if candidate_id not in captured_execution.VALID_CANDIDATE_IDS:
         raise ValueError(f"unsupported candidate ID: {candidate_id!r}")
     with _extract_runtime_package(runtime_zip) as (package_root, package_origin, dependency_modules):
-        with tempfile.TemporaryDirectory(prefix="phase20-package-candidate-") as candidate_name:
+        with tempfile.TemporaryDirectory(prefix="package-candidate-") as candidate_name:
             candidate_source = _assemble_package_candidate(package_root, Path(candidate_name) / "agent")
             driver_files: dict[str, bytes] = {}
             for name in TOOLING_FILES:

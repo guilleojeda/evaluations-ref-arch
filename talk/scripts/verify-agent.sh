@@ -14,8 +14,5 @@ uv run --offline --project ref-arch --locked python -m unittest discover -s test
 uv run --offline --project ref-arch --locked python ref-arch/examples/live-denial/test_score_denial.py
 uv run --offline --project ref-arch --locked python ref-arch/examples/inventory-denial/test_public_example.py
 
-node --import tsx --test \
-  tests/phase0-routing.test.mjs tests/phase12-demo-deploy-routing.test.mjs \
-  tests/phase19-*.test.mjs tests/phase20-*.test.mjs tests/phase21-*.test.mjs \
-  tests/phase4-agent-{infrastructure,model-seed,release}.test.mjs \
-  tests/verify-talk-publication.test.mjs
+node --import tsx --test tests/agent/*.test.mjs \
+  tests/release/component-routing.test.mjs tests/release/demo-deploy-routing.test.mjs

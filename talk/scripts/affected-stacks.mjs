@@ -42,8 +42,7 @@ function presenterPath(path) {
     || path === 'talk/scripts/download-case.py'
     || path.startsWith('talk/recovery/')
     || path === 'talk/scripts/verify-presenter.sh'
-    || /^tests\/portable[_-]presenter(?:[_-])/.test(path)
-    || path === 'tests/talk_recovery_assets_test.py';
+    || path.startsWith('tests/presenter/');
 }
 
 function componentPath(path, component) {
@@ -55,15 +54,10 @@ function componentPath(path, component) {
 // Validation-only tests are routed to the checks that own them. They are not
 // release inputs unless they are the real OIDC verifier executed by release.
 function testOwner(path) {
-  if (path === 'tests/phase4-agent-controller.test.mjs'
-    || /^tests\/(?:phase2-|phase3-inventory-denial-controller|phase5-inventory-memory-controller|phase[6-8]-|phase11-)/.test(path)) return 'controller';
-  if (/^tests\/(?:phase1-|phase3-inventory-version-preparation|phase5-inventory-memory-preparation)/.test(path)) return 'app';
-  if (/^tests\/(?:phase1[3-9][-_]|phase20[-_]|phase21[-_]|phase22[-_]|native_case_bridge|captured_execution_edit|reference_denial_scope|strands_denial|phase4_agent_|phase4-agent-|verify-talk-publication|prepare_audience_gate|audience_gate_summary|public_reference_clean_copy)/.test(path)) return 'agent';
-  if (path === 'tests/checkout-throttle.test.mjs') return 'app';
-  if (path === 'tests/phase-riv2026-domains-bootstrap-policy.test.mjs') return 'controller';
-  if (path === 'tests/phase4_alarm_adapter_test.py') return 'agent';
-  if (path.startsWith('tests/')) return 'all';
-  return null;
+  if (!path.startsWith('tests/')) return null;
+  return components.find((name) =>
+    path.startsWith(`tests/${name}/`) || path.startsWith(`tests/live/${name}-`)
+  ) ?? 'all';
 }
 
 function add(set, component) {
@@ -75,7 +69,7 @@ function add(set, component) {
 // These files are production-consumed release inputs. The test and public
 // presenter helpers stay in validation-only routing unless explicitly listed.
 const releaseScripts = new Map([
-  ['tests/phase0-oidc.test.mjs', 'all'],
+  ['tests/release/oidc.test.mjs', 'all'],
   ['talk/scripts/deploy-app.sh', 'app'],
   ['talk/scripts/check-app-change-set.mjs', 'app'],
   ['talk/scripts/prepare-inventory-versions.mjs', 'app'],
@@ -90,7 +84,6 @@ const releaseScripts = new Map([
   ['talk/scripts/prepare_qualification.py', 'agent'],
   ['talk/scripts/preserve-agent-model-seed.mjs', 'agent'],
   ['talk/scripts/verify-review-roster.jq', 'agent'],
-  ['talk/scripts/verify-talk-publication.ts', 'agent'],
   ['talk/scripts/faulty-reference.json', ['agent', 'controller']],
   ['talk/scripts/check.mjs', 'all'],
   ['talk/scripts/check-retained-change-set.mjs', 'all'],

@@ -7,9 +7,9 @@ on:
       - ref-arch/adapt-evaluations.md
       - ref-arch/**
       - talk/scripts/prepare_audience_gate.py
-      - tests/prepare_audience_gate_test.py
-      - tests/strands_denial_test.py
-      - tests/public_reference_clean_copy_test.py
+      - tests/agent/prepare_audience_gate_test.py
+      - tests/agent/strands_denial_test.py
+      - tests/agent/public_reference_clean_copy_test.py
       - .github/workflows/public-example.yml
   push:
     branches:
@@ -19,9 +19,9 @@ on:
       - ref-arch/adapt-evaluations.md
       - ref-arch/**
       - talk/scripts/prepare_audience_gate.py
-      - tests/prepare_audience_gate_test.py
-      - tests/strands_denial_test.py
-      - tests/public_reference_clean_copy_test.py
+      - tests/agent/prepare_audience_gate_test.py
+      - tests/agent/strands_denial_test.py
+      - tests/agent/public_reference_clean_copy_test.py
       - .github/workflows/public-example.yml
 
 permissions:
