@@ -109,7 +109,7 @@ restore_previous_inventory_staging() {
   local previous_revision function_name healthy_version healthy_role denied_role table_name supported_memory_mb
   previous_revision="$(stack_output SourceRevision <<<"$stack_state")"
   denied_role="$(stack_output InventoryDeniedRoleArn <<<"$stack_state")"
-  # Pre-Phase-3 app stacks have no denied-role output and cannot have left
+  # App stacks created before denial support have no denied-role output and cannot have left
   # prepared staging behind; skip recovery safely for the first app release.
   [[ -n "$denied_role" ]] || return 0
   function_name="$(stack_output InventoryFunctionName <<<"$stack_state")"

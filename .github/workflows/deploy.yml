@@ -141,9 +141,9 @@ jobs:
       - name: Run the selected component verification
         run: npm run verify:${{ matrix.component }}
       - name: Verify component routing
-        run: node --test tests/phase0-routing.test.mjs tests/phase12-demo-deploy-routing.test.mjs
+        run: node --test tests/release/component-routing.test.mjs tests/release/demo-deploy-routing.test.mjs
       - name: Check presenter interface copy
-        run: node --test tests/presenter-ui-copy.test.mjs
+        run: node --test tests/release/presenter-ui-copy.test.mjs
       - name: Save the checked assembly for the serialized preflight
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/demo-deploy'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -253,7 +253,7 @@ jobs:
           PHASE0_OIDC_ROLE_ARN: ${{ env.PHASE20_EVALUATION_ROLE_ARN }}
           PHASE0_OIDC_ENVIRONMENT: demo-evaluation
           PHASE0_DENIED_OIDC_ROLE_ARNS: ${{ env.PHASE0_DEPLOY_ROLE_ARN }},${{ env.PHASE20_PUBLISHER_ROLE_ARN }}
-        run: node --test tests/phase0-oidc.test.mjs
+        run: node --test tests/release/oidc.test.mjs
       - name: Assume the scoped evaluation role
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
@@ -264,7 +264,7 @@ jobs:
       - name: Retrieve the private native audience inputs
         env:
           INPUT_BUCKET: ${{ env.PHASE20_EVIDENCE_BUCKET }}
-          INPUT_ROOT: ${{ runner.temp }}/phase20-audience-inputs
+          INPUT_ROOT: ${{ runner.temp }}/audience-inputs
         run: |
           uv run --offline --project ref-arch --locked python talk/scripts/prepare_audience_gate.py fetch \
             --pointer talk/agent/audience-input.json --bucket "$INPUT_BUCKET" --extract-root "$INPUT_ROOT"
@@ -272,8 +272,8 @@ jobs:
         id: gate
         shell: bash
         env:
-          INPUT_ROOT: ${{ runner.temp }}/phase20-audience-inputs
-          GATE_ROOT: ${{ runner.temp }}/phase20-audience-gate
+          INPUT_ROOT: ${{ runner.temp }}/audience-inputs
+          GATE_ROOT: ${{ runner.temp }}/audience-gate
           AGENT_OBSERVABILITY_ENABLED: 'true'
           AWS_GENAI_CONTENT_EXTRACTION_OPT_OUT: 'true'
           OTEL_TRACES_EXPORTER: otlp
@@ -304,7 +304,7 @@ jobs:
         if: always() && steps.gate.outcome != 'skipped'
         shell: bash
         env:
-          GATE_ROOT: ${{ runner.temp }}/phase20-audience-gate
+          GATE_ROOT: ${{ runner.temp }}/audience-gate
           INPUT_POINTER: ${{ github.workspace }}/talk/agent/audience-input.json
           GATE_EXIT: ${{ steps.gate.outputs.status || '2' }}
         run: |
@@ -315,7 +315,7 @@ jobs:
       - name: Save failed native results in the private evidence bucket
         if: failure() && steps.gate.outcome != 'skipped'
         env:
-          GATE_ROOT: ${{ runner.temp }}/phase20-audience-gate
+          GATE_ROOT: ${{ runner.temp }}/audience-gate
           EVIDENCE_BUCKET: ${{ env.PHASE20_EVIDENCE_BUCKET }}
         run: |
           tar -czf "$RUNNER_TEMP/audience-diagnostics.tar.gz" -C "$GATE_ROOT" .
@@ -379,7 +379,7 @@ jobs:
           PHASE0_OIDC_ROLE_ARN: ${{ env.PHASE20_EVALUATION_ROLE_ARN }}
           PHASE0_OIDC_ENVIRONMENT: demo-evaluation
           PHASE0_DENIED_OIDC_ROLE_ARNS: ${{ env.PHASE0_DEPLOY_ROLE_ARN }},${{ env.PHASE20_PUBLISHER_ROLE_ARN }}
-        run: node --test tests/phase0-oidc.test.mjs
+        run: node --test tests/release/oidc.test.mjs
       - name: Assume the scoped evaluation role
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
@@ -405,7 +405,7 @@ jobs:
         run: |
           set -euo pipefail
           for role_arn in "$DENIED_LEGACY_ROLE_ARN" "$DENIED_REPAIRED_ROLE_ARN"; do
-            error_file="$RUNNER_TEMP/phase20-denied-sts-$RANDOM.error"
+            error_file="$RUNNER_TEMP/denied-sts-$RANDOM.error"
             set +e
             aws sts assume-role --role-arn "$role_arn" --role-session-name phase20-denied-probe --duration-seconds 900 >/dev/null 2>"$error_file"
             probe_status=$?
@@ -426,13 +426,13 @@ jobs:
         env:
           INPUT_BUCKET: ${{ env.PHASE20_EVIDENCE_BUCKET }}
           INPUT_POINTER: ${{ github.workspace }}/talk/agent/qualification-input.json
-          PREPARE_ROOT: ${{ runner.temp }}/phase20-inputs
+          PREPARE_ROOT: ${{ runner.temp }}/qualification-inputs
           ARTIFACT_PATH: ${{ github.workspace }}/.artifacts/agent/runtime.zip
           REFERENCE_PATH: ${{ github.workspace }}/talk/scripts/faulty-reference.json
           RUNTIME_TEMPLATE: ${{ github.workspace }}/.artifacts/agent/cdk/IncidentTriageDemoAgent.template.json
           SOURCE_REVISION: ${{ github.sha }}
           ALARM_ARN: ${{ env.PHASE20_ALARM_ARN }}
-          QUALIFICATION_ROOT: ${{ runner.temp }}/phase20-qualification
+          QUALIFICATION_ROOT: ${{ runner.temp }}/qualification
         run: |
           set -euo pipefail
           mkdir -p "$PREPARE_ROOT" "$QUALIFICATION_ROOT"
@@ -456,16 +456,16 @@ jobs:
         id: qualification
         shell: bash
         env:
-          SUITE_PATH: ${{ runner.temp }}/phase20-inputs/inputs/staging/suite.json
-          EVALUATOR_PATH: ${{ runner.temp }}/phase20-inputs/inputs/staging/evaluator.json
+          SUITE_PATH: ${{ runner.temp }}/qualification-inputs/inputs/staging/suite.json
+          EVALUATOR_PATH: ${{ runner.temp }}/qualification-inputs/inputs/staging/evaluator.json
           RUNTIME_ZIP: ${{ github.workspace }}/.artifacts/agent/runtime.zip
-          QUALIFICATION_ROOT: ${{ runner.temp }}/phase20-qualification
-          RUNTIME_CONFIGURATION: ${{ runner.temp }}/phase20-inputs/runtime-configuration.json
-          ARTIFACT_SPEC: ${{ runner.temp }}/phase20-inputs/artifact-spec.json
-          SOURCE_SPEC: ${{ runner.temp }}/phase20-inputs/source-spec.json
-          CONFIGURATION_SPEC: ${{ runner.temp }}/phase20-inputs/configuration-spec.json
-          ADAPTER_SPEC: ${{ runner.temp }}/phase20-inputs/adapter.json
-          CONTROLLER_SPEC: ${{ runner.temp }}/phase20-inputs/controller.json
+          QUALIFICATION_ROOT: ${{ runner.temp }}/qualification
+          RUNTIME_CONFIGURATION: ${{ runner.temp }}/qualification-inputs/runtime-configuration.json
+          ARTIFACT_SPEC: ${{ runner.temp }}/qualification-inputs/artifact-spec.json
+          SOURCE_SPEC: ${{ runner.temp }}/qualification-inputs/source-spec.json
+          CONFIGURATION_SPEC: ${{ runner.temp }}/qualification-inputs/configuration-spec.json
+          ADAPTER_SPEC: ${{ runner.temp }}/qualification-inputs/adapter.json
+          CONTROLLER_SPEC: ${{ runner.temp }}/qualification-inputs/controller.json
           EVIDENCE_BUCKET: ${{ env.PHASE20_EVIDENCE_BUCKET }}
           EVIDENCE_PREFIX: agent-evaluation/phase20/${{ steps.artifact.outputs.artifact_sha256 }}
           ALARM_ARN: ${{ env.PHASE20_ALARM_ARN }}
@@ -519,7 +519,7 @@ jobs:
           review_bucket="$(jq -er '.privateReview.s3.bucket' "$QUALIFICATION_PATH")"
           review_key="$(jq -er '.privateReview.s3.manifestKey' "$QUALIFICATION_PATH")"
           manifest_sha256="$(jq -er '.reviewManifestSha256' "$QUALIFICATION_PATH")"
-          review_path="$RUNNER_TEMP/phase20-private-review.json"
+          review_path="$RUNNER_TEMP/private-review.json"
           aws s3api get-object --bucket "$review_bucket" --key "$review_key" "$review_path" >/dev/null
           jq -e --arg digest "$manifest_sha256" --slurpfile pointer talk/agent/qualification-input.json \
             -f talk/scripts/verify-review-roster.jq "$review_path" >/dev/null
@@ -557,7 +557,7 @@ jobs:
         env:
           EVIDENCE_BUCKET: ${{ env.PHASE20_EVIDENCE_BUCKET }}
           EVIDENCE_PREFIX: agent-evaluation/phase20/${{ steps.artifact.outputs.artifact_sha256 }}
-          QUALIFICATION_ROOT: ${{ runner.temp }}/phase20-qualification
+          QUALIFICATION_ROOT: ${{ runner.temp }}/qualification
         run: |
           set -euo pipefail
           mkdir -p "$QUALIFICATION_ROOT"
@@ -645,7 +645,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           CURRENT_HEAD: ${{ github.sha }}
           RUNTIME_ZIP: ${{ github.workspace }}/.artifacts/agent/runtime.zip
-          PRIVATE_ROOT: ${{ runner.temp }}/phase20-private-review
+          PRIVATE_ROOT: ${{ runner.temp }}/private-review
         shell: bash
         run: |
           set -euo pipefail
@@ -662,7 +662,7 @@ jobs:
             --expected-manifest "$REVIEW_MANIFEST_SHA256" --current-head "$CURRENT_HEAD" \
             --runtime-zip "$RUNTIME_ZIP" --review-root "$PRIVATE_ROOT/review" \
             --qualification-output "$PRIVATE_ROOT/qualification.json" \
-            --clearance-output "$RUNNER_TEMP/phase20-private-clearance.json"
+            --clearance-output "$RUNNER_TEMP/private-clearance.json"
       - name: Verify protected approval and current head before publisher credentials
         id: approval
         env:
@@ -687,7 +687,7 @@ jobs:
             echo "repaired-publication environment identity changed" >&2
             exit 1
           }
-          approvals="$RUNNER_TEMP/phase20-approvals.json"
+          approvals="$RUNNER_TEMP/approvals.json"
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > "$approvals"
           PYTHONPATH=ref-arch uv run --offline --project ref-arch --locked python -m release_gate verify-approval \
             --approvals "$approvals" --run-id "$GITHUB_RUN_ID" --environment-id "$environment_id" \
@@ -787,7 +787,7 @@ jobs:
           PHASE0_OIDC_CASE: allowed
           PHASE0_OIDC_ROLE_ARN: ${{ env.PHASE0_DEPLOY_ROLE_ARN }}
           PHASE0_OIDC_ENVIRONMENT: demo-infrastructure
-        run: node --test tests/phase0-oidc.test.mjs
+        run: node --test tests/release/oidc.test.mjs
       - name: Assume the GitHub deployment role
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
@@ -859,7 +859,7 @@ jobs:
           PHASE0_OIDC_CASE: allowed
           PHASE0_OIDC_ROLE_ARN: ${{ env.PHASE0_DEPLOY_ROLE_ARN }}
           PHASE0_OIDC_ENVIRONMENT: demo-infrastructure
-        run: node --test tests/phase0-oidc.test.mjs
+        run: node --test tests/release/oidc.test.mjs
       - name: Assume the GitHub deployment role
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:

@@ -640,7 +640,7 @@ Resources:
     Properties:
       RoleName: IncidentTriageDemoGitHubEvaluation
       Description: >-
-        GitHub Actions identity for the isolated Phase 20 evaluation job. It
+        GitHub Actions identity for the isolated evaluation job. It
         cannot assume deployment, file-publishing, or repaired-publisher roles.
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
@@ -687,7 +687,7 @@ Resources:
     Properties:
       RoleName: IncidentTriageDemoGitHubRepairedPublisher
       Description: >-
-        GitHub Actions identity for the protected Phase 20 repaired publisher.
+        GitHub Actions identity for the protected repaired publisher.
         It has no CDK, file-publishing, faulty-endpoint, or adapter authority.
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:

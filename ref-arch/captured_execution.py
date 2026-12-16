@@ -662,7 +662,7 @@ def run_captured_case(
             # immutable runner snapshot.  Candidate source bytes remain the
             # Runtime identity and are loaded by _snapshot_imports below, but
             # an old candidate copy of this orchestration module must not
-            # replace the trusted S4 runner.
+            # replace the trusted experiment runner.
             snapshot_module = sys.modules.get(__name__)
             if snapshot_module is None or not callable(getattr(snapshot_module, "_run_snapshot", None)):
                 raise ValueError("trusted captured execution runner is unavailable")

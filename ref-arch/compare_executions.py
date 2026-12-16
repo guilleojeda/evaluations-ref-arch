@@ -24,10 +24,10 @@ COMMON_SOURCE_FILES = (
     "agent/deterministic_checks.py",
 )
 
-# The retained S2 run predates the advisory scorer and editable-run lifecycle
+# The retained baseline run predates the advisory scorer and editable-run lifecycle
 # changes. Only these reviewed source transitions preserve that comparison.
 # New captures normally have identical common source digests.
-RETAINED_S2_SOURCE_TRANSITIONS = {
+RETAINED_BASELINE_SOURCE_TRANSITIONS = {
     "agent/captured_execution.py": (
         "9bb669602dc6c19e7d4071c45cd65cf5e2030a24b3ad2af65af2c41e630f14b7",
         "20f51a6dc99404e94f0d402f31d65fbd5ab997431f263cc2535447a1a771db05",
@@ -266,7 +266,7 @@ def _common_checks(
         return "candidate prompt identity is unchanged"
     bs, cs = _source_digests(baseline_record), _source_digests(candidate_record)
     for name in COMMON_SOURCE_FILES:
-        if bs[name] != cs[name] and (bs[name], cs[name]) != RETAINED_S2_SOURCE_TRANSITIONS.get(name):
+        if bs[name] != cs[name] and (bs[name], cs[name]) != RETAINED_BASELINE_SOURCE_TRANSITIONS.get(name):
             return f"common execution source differs: {name}"
     be, ce = baseline_score.get("evaluator"), candidate_score.get("evaluator")
     if be != ce:

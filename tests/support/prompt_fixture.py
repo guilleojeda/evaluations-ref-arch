@@ -47,7 +47,7 @@ def materialize_faulty_source(
 ) -> Path:
     """Copy a source tree and install the immutable historical faulty source.
 
-    The Phase16 baseline is intentionally faulty.  The historical prompt is a
+    The baseline is intentionally faulty.  The historical prompt is a
     source-controlled copy of the exact reviewed bytes, so this helper never
     relabels a current repaired prompt as faulty and does not depend on shallow
     Git history or the current repair patch.
