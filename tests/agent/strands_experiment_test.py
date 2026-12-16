@@ -1,4 +1,4 @@
-"""Acceptance tests for the native Strands S4 development experiment.
+"""Acceptance tests for the native Strands development experiment.
 
 The fixture is deliberately assembled with the reviewed-case helpers.  Model
 calls still run through the real captured-evidence runner; the only external

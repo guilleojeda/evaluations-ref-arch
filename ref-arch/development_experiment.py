@@ -702,9 +702,8 @@ def _snapshot_experiment(
         if source_run is not None:
             source, dependencies, source_origin = _source_run_snapshot(source_run)
         elif runtime_origin is None:
-            # Direct S4 development captures use the same editor-safe
-            # manifest generation as S3.  Authenticated source runs and
-            # Runtime ZIPs retain their already-verified bytes exactly.
+            # Regenerate the manifest only for editable sources. Keep the
+            # verified bytes of captured runs and Runtime ZIPs intact.
             source = captured_execution._prepare_development_source(source)
         tooling: dict[str, bytes] = {}
         for name in TOOLING_FILES:
@@ -1454,7 +1453,7 @@ def run_package_experiment(
     telemetry_settings: Mapping[str, Any] | None = None,
     region_name: str | None = None,
 ) -> Path:
-    """Run the S4 experiment using only one authenticated Runtime ZIP.
+    """Run the Strands experiment using only one authenticated Runtime ZIP.
 
     The package supplies serving modules and all runtime distributions.  The
     checkout contributes only the trusted captured-provider/evaluator support

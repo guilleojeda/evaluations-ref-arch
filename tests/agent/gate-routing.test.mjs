@@ -264,7 +264,7 @@ test('qualification summary renders the public review summary through its owner 
   writeFileSync(qualification, JSON.stringify({
     status: 'rejected',
     verdict: 'reject',
-    reason: 'private.case.s5: deterministic check failed: action',
+    reason: 'private.case.denial: deterministic check failed: action',
     artifact: { sha256: artifact },
     reviewManifestSha256: manifest,
     privateReview: { s3: {
@@ -289,7 +289,7 @@ test('qualification summary renders the public review summary through its owner 
     const rendered = readFileSync(summary, 'utf8');
     assert.match(rendered, /### Repaired agent qualification summary/);
     assert.match(rendered, /Safe failed criterion: Required deterministic criterion failed: action/);
-    assert.doesNotMatch(rendered, /private\.case\.s5|deterministic check failed/);
+    assert.doesNotMatch(rendered, /private\.case\.denial|deterministic check failed/);
     assert.match(readFileSync(output, 'utf8'), /qualification_sha256=[0-9a-f]{64}/);
   } finally {
     rmSync(directory, { recursive: true, force: true });

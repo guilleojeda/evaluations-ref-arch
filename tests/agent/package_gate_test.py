@@ -1,4 +1,4 @@
-"""S5 machine policy, source of human approval, and native ZIP execution.
+"""Release policy, source of human approval, and native ZIP execution.
 
 Constructed, offline data exercises policy. The real three-case release and
 private source-backed human review run through Actions during delivery.
@@ -22,7 +22,7 @@ TESTS_DIR = Path(__file__).resolve().parents[1]
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
-import agent.strands_experiment_test as s4
+from agent import strands_experiment_test as experiment_fixtures
 from reviewed_cases import load_frozen_case
 
 
@@ -33,7 +33,7 @@ def gate():
 class ReleasePolicy(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.fixture = s4.StrandsExperimentAcceptance("runTest")
+        cls.fixture = experiment_fixtures.StrandsExperimentAcceptance("runTest")
         cls.fixture.setUp()
         cls.addClassCleanup(cls.fixture.tearDown)
         # Native Strands rows, selected AgentCore result and deterministic
@@ -146,7 +146,7 @@ class EnvironmentReview(unittest.TestCase):
                      "the checked Runtime ZIP contains Linux ARM64 wheels")
 class NativePackageExperiment(unittest.TestCase):
     def test_captured_task_runs_the_checked_prompt_and_runtime_libraries(self):
-        fixture = s4.StrandsExperimentAcceptance("runTest")
+        fixture = experiment_fixtures.StrandsExperimentAcceptance("runTest")
         fixture.setUp()
         self.addCleanup(fixture.tearDown)
         # This acceptance case injects the scripted Bedrock transport, so it
@@ -163,7 +163,7 @@ class NativePackageExperiment(unittest.TestCase):
         with zipfile.ZipFile(runtime_zip) as package:
             manifest = json.loads(package.read("agent-manifest.json"))
         session, clients = fixture._clients("repaired")
-        aws = s4.FakeAWS(fixture.runs)
+        aws = experiment_fixtures.FakeAWS(fixture.runs)
         # The editable candidate adds this marker; the checked ZIP
         # carries its own actual prompt. Share the ordinary captured providers.
         import captured_execution

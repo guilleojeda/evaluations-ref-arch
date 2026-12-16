@@ -146,14 +146,14 @@ test('the presenter checkout owns live components while ref-arch owns the agent 
   }
 });
 
-test('maintained checkout does not retain the old slide or S0-S5 launcher/checkpoint system', () => {
+test('maintained checkout does not retain the old slide or stage launcher system', () => {
   const maintained = tracked.filter((path) => !path.startsWith('tests/'));
   const forbiddenPaths = maintained.filter((path) =>
     path === 'TALK-STAGE.md'
       || /(?:^|\/)(?:checkpoints(?:\.[^/]*)?|slides?(?:[-_].*)?|decks?(?:[-_].*)?|talk[-_]?(?:session|archive|stage))(?:\/|$)/i.test(path)
       || /(?:^|\/)(?:talk-session|talk_archive|talk_stage)\.(?:py|mjs|js|sh)$/.test(path));
   assert.deepEqual(forbiddenPaths, [],
-    'maintained paths must not preserve slide/deck/stage or S0-S5 launcher/checkpoint machinery');
+    'maintained paths must not preserve slides, stage launchers or checkpoints');
 
   const activeRunbooksAndLaunchers = maintained.filter((path) =>
     /\.(?:md|mdx|rst|txt|json|ya?ml|mjs|cjs|js|ts|tsx|py|sh|jq|toml|patch)$/i.test(path)
@@ -164,7 +164,7 @@ test('maintained checkout does not retain the old slide or S0-S5 launcher/checkp
       || /^(?:docs\/(?:attendee-guide|cleanup|deployment|demo-progression|demo-script|preparation|talk-plan)\.md)$/.test(path)));
   const forbiddenReferences = activeRunbooksAndLaunchers.filter((path) => {
     const text = readFileSync(join(ROOT, path), 'utf8');
-    // Do not mistake ordinary AWS S3 references for the retired S0-S5 stage
+    // Do not mistake ordinary AWS S3 references for the retired stage
     // labels. A stage marker is followed by an explicit stage/workspace term.
     return /(?:TALK-STAGE\.md|talk\/checkpoints\.json|talk-session\.py|talk_archive|talk_stage\.py|\bS[0-2]\b|\bS[4-5]\b|\bS3\b(?=\s+(?:stage|workspace|checkpoint|handoff|launcher|starting|source)))/.test(text);
   });

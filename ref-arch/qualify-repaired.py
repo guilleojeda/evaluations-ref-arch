@@ -927,7 +927,7 @@ def build_qualification(
     """Evaluate and freeze a candidate, returning its private receipt path."""
 
     if candidate_id != CANDIDATE_ID:
-        raise ValueError("the S5 release gate only accepts candidate repaired")
+        raise ValueError("the release gate only accepts candidate repaired")
     if type(wait_seconds) is not int or not 0 <= wait_seconds <= 600:
         raise ValueError("wait_seconds must be between 0 and 600")
     zip_path = Path(runtime_zip).resolve()
