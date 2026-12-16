@@ -1350,7 +1350,7 @@ class StrandsExperimentAcceptance(unittest.TestCase):
         self.assertEqual(model_session.index, 0)
         self.assertEqual(sum(len(client.requests) for client in clients), 0)
 
-    def test_source_run_accepts_active_authenticated_p17_snapshot_and_uses_its_prompt(self):
+    def test_source_run_accepts_active_authenticated_capture_snapshot_and_uses_its_prompt(self):
         module = self.product()
         context = multiprocessing.get_context("fork")
         entered = context.Event()
@@ -1385,7 +1385,7 @@ class StrandsExperimentAcceptance(unittest.TestCase):
                 if active_run is not None and entered.wait(0.05):
                     break
                 time.sleep(0.01)
-            self.assertIsNotNone(active_run, "active P17 source run was not created")
+            self.assertIsNotNone(active_run, "active captured execution was not created")
             self.assertTrue(entered.is_set())
             experiment, clients, _aws = self.run_experiment(candidate="faulty", selected=["experiment.synthetic-denial"], source_run=active_run)
             self.assertTrue(experiment.is_dir())
