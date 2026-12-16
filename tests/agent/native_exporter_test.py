@@ -50,8 +50,8 @@ class NativePackagedExporter(unittest.TestCase):
                 "OTEL_METRICS_EXPORTER": "none",
                 "OTEL_TRACES_SAMPLER": "always_on",
                 "PYTHONPATH": str(ROOT / "ref-arch"),
-                "PHASE20_RUNTIME_ZIP": str(ROOT / ".artifacts/agent/runtime.zip"),
-                "PHASE20_AGENT_ROOT": str(ROOT / "ref-arch"),
+                "EXPORTER_FIXTURE_RUNTIME_ZIP": str(ROOT / ".artifacts/agent/runtime.zip"),
+                "EXPORTER_FIXTURE_AGENT_ROOT": str(ROOT / "ref-arch"),
             }
         )
         script = r'''
@@ -77,7 +77,7 @@ from opentelemetry.sdk.trace.export import SpanExportResult
 LauncherExporter.export = lambda self, spans: SpanExportResult.SUCCESS
 launcher_provider = _verify_exporter_setup()
 
-runtime_zip = Path(os.environ["PHASE20_RUNTIME_ZIP"])
+runtime_zip = Path(os.environ["EXPORTER_FIXTURE_RUNTIME_ZIP"])
 with tempfile.TemporaryDirectory(prefix="test-package-exporter-") as temporary:
     package_root = Path(temporary) / "runtime"
     package_root.mkdir()
@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix="test-package-exporter-") as temporary:
         archive.extractall(package_root)
     modules = ("amazon", "boto3", "botocore", "opentelemetry", "pydantic", "strands")
     with _snapshot_imports(
-        Path(os.environ["PHASE20_AGENT_ROOT"]),
+        Path(os.environ["EXPORTER_FIXTURE_AGENT_ROOT"]),
         dependency_root=package_root,
         dependency_modules=modules,
     ):
@@ -179,15 +179,15 @@ with tempfile.TemporaryDirectory(prefix="test-package-exporter-") as temporary:
                 "OTEL_METRICS_EXPORTER": "none",
                 "OTEL_TRACES_SAMPLER": "always_on",
                 "PYTHONPATH": f"{ROOT / 'ref-arch'}:{ROOT / 'tests'}",
-                "PHASE20_RUNTIME_ZIP": str(ROOT / ".artifacts/agent/runtime.zip"),
-                "PHASE20_AGENT_ROOT": str(ROOT / "ref-arch"),
-                "PHASE20_CASE_PATH": str(fixture.case_paths["denial"]),
-                "PHASE20_BUNDLE_PATH": str(fixture.bundle),
-                "PHASE20_TEST_OUTPUT": "test-package-child.json",
+                "EXPORTER_FIXTURE_RUNTIME_ZIP": str(ROOT / ".artifacts/agent/runtime.zip"),
+                "EXPORTER_FIXTURE_AGENT_ROOT": str(ROOT / "ref-arch"),
+                "EXPORTER_FIXTURE_CASE_PATH": str(fixture.case_paths["denial"]),
+                "EXPORTER_FIXTURE_BUNDLE_PATH": str(fixture.bundle),
+                "EXPORTER_FIXTURE_TEST_OUTPUT": "test-package-child.json",
             }
         )
         with tempfile.TemporaryDirectory(prefix="test-native-run-") as output:
-            environment["PHASE20_OUTPUT_ROOT"] = output
+            environment["EXPORTER_FIXTURE_OUTPUT_ROOT"] = output
             script = r'''
 import json
 import os
@@ -319,7 +319,7 @@ try:
     assert captured_execution._snapshot_imports.__name__ == "_snapshot_imports"
     captured_execution._package_child_main()
 finally:
-    output = Path(request["outputRoot"]) / os.environ["PHASE20_TEST_OUTPUT"]
+    output = Path(request["outputRoot"]) / os.environ["EXPORTER_FIXTURE_TEST_OUTPUT"]
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({"posts": posts, "modelRequests": len(client.requests), "clients": len(real_clients)}))
 """
@@ -333,14 +333,14 @@ captured_execution._run_packaged_case_process = run_test_child
 captured_execution._snapshot_imports = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("parent package scope must not evict modules"))
 
 try:
-    runtime_zip = Path(os.environ["PHASE20_RUNTIME_ZIP"])
+    runtime_zip = Path(os.environ["EXPORTER_FIXTURE_RUNTIME_ZIP"])
     with development_experiment._extract_runtime_package(runtime_zip) as (package_root, package_origin, dependency_modules):
         with tempfile.TemporaryDirectory(prefix="test-package-candidate-") as candidate_dir:
             candidate_source = development_experiment._assemble_package_candidate(package_root, Path(candidate_dir) / "agent")
             run_dir = captured_execution.run_captured_case(
-                os.environ["PHASE20_CASE_PATH"],
-                os.environ["PHASE20_BUNDLE_PATH"],
-                os.environ["PHASE20_OUTPUT_ROOT"],
+                os.environ["EXPORTER_FIXTURE_CASE_PATH"],
+                os.environ["EXPORTER_FIXTURE_BUNDLE_PATH"],
+                os.environ["EXPORTER_FIXTURE_OUTPUT_ROOT"],
                 model_session=None,
                 candidate_id="repaired",
                 source_directory=candidate_source,
@@ -353,7 +353,7 @@ finally:
     captured_execution._snapshot_imports = original_snapshot_imports
 
 record = json.loads((Path(run_dir) / "execution.json").read_text())
-telemetry = json.loads((Path(os.environ["PHASE20_OUTPUT_ROOT"]) / os.environ["PHASE20_TEST_OUTPUT"]).read_text())
+telemetry = json.loads((Path(os.environ["EXPORTER_FIXTURE_OUTPUT_ROOT"]) / os.environ["EXPORTER_FIXTURE_TEST_OUTPUT"]).read_text())
 assert record["status"] == "complete", record
 assert telemetry["clients"] >= 1 and telemetry["modelRequests"] >= 2, telemetry
 assert telemetry["posts"] and telemetry["posts"][0]["dataBytes"] > 0, telemetry

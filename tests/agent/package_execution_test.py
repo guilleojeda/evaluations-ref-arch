@@ -285,10 +285,10 @@ from pathlib import Path
 import threading
 import captured_execution
 
-root = Path(os.environ["PHASE22_ROOT"])
+root = Path(os.environ["WATCHDOG_FIXTURE_ROOT"])
 staging = root / "staging"
 staging.mkdir()
-runner_source = Path(os.environ["PHASE22_RUNNER"]).read_bytes()
+runner_source = Path(os.environ["WATCHDOG_FIXTURE_RUNNER"]).read_bytes()
 
 def run():
     captured_execution._run_packaged_case_process(
@@ -316,8 +316,8 @@ worker.join()
             environment = os.environ.copy()
             environment.update(
                 {
-                    "PHASE22_ROOT": str(root),
-                    "PHASE22_RUNNER": str(runner_path),
+                    "WATCHDOG_FIXTURE_ROOT": str(root),
+                    "WATCHDOG_FIXTURE_RUNNER": str(runner_path),
                     "PYTHONPATH": str(AGENT),
                 }
             )

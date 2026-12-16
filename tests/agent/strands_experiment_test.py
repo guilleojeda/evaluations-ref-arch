@@ -466,7 +466,7 @@ class StrandsExperimentAcceptance(unittest.TestCase):
         else:
             prompt.write_text(
                 prompt.read_text(encoding="utf-8")
-                + '\nSYSTEM_PROMPT += "\\nPHASE18_REPAIRED_SOURCE_MARKER"\n'
+                + '\nSYSTEM_PROMPT += "\\nEXPERIMENT_REPAIRED_SOURCE_MARKER"\n'
                 + 'PROMPT_SHA256 = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()\n',
                 encoding="utf-8",
             )
@@ -891,13 +891,13 @@ class StrandsExperimentAcceptance(unittest.TestCase):
             bundle["origin"]["runId"] = "experiment-late-bundle-edit"
             self.bundle.write_text(json.dumps(bundle), encoding="utf-8")
             prompt = self.source_workspaces["faulty"] / "prompt.py"
-            prompt.write_text(prompt.read_text(encoding="utf-8") + "\nPHASE18_LATE_PROMPT_EDIT\n", encoding="utf-8")
+            prompt.write_text(prompt.read_text(encoding="utf-8") + "\nEXPERIMENT_LATE_PROMPT_EDIT\n", encoding="utf-8")
             tooling = self.source_workspaces["faulty"] / "captured_execution.py"
-            tooling.write_text(tooling.read_text(encoding="utf-8") + "\nPHASE18_LATE_TOOLING_EDIT\n", encoding="utf-8")
+            tooling.write_text(tooling.read_text(encoding="utf-8") + "\nEXPERIMENT_LATE_TOOLING_EDIT\n", encoding="utf-8")
             for name in ("development_experiment.py", "strands_evaluators.py", "evaluate_case.py", "agentcore_evaluation.py", "evaluation_telemetry.py", "deterministic_checks.py"):
                 path = self.source_workspaces["faulty"] / name
                 if path.is_file():
-                    path.write_text(path.read_text(encoding="utf-8") + "\nPHASE18_LATE_DRIVER_EDIT\n", encoding="utf-8")
+                    path.write_text(path.read_text(encoding="utf-8") + "\nEXPERIMENT_LATE_DRIVER_EDIT\n", encoding="utf-8")
             self.suite.write_text(json.dumps({"schemaVersion": 1, "cases": []}), encoding="utf-8")
             self.evaluator.write_text("{}", encoding="utf-8")
 
@@ -909,7 +909,7 @@ class StrandsExperimentAcceptance(unittest.TestCase):
         self.assertNotIn("2099-01-01T00:00:00.000Z", all_requests)
         self.assertNotIn("admissibleRecommendations", all_requests)
         self.assertNotIn("coverageJustification", all_requests)
-        self.assertNotIn("PHASE18_LATE_PROMPT_EDIT", all_requests)
+        self.assertNotIn("EXPERIMENT_LATE_PROMPT_EDIT", all_requests)
         record = self._read_record(experiment)
         self.assertEqual(record.get("status"), "complete")
         self.assertEqual(record.get("candidateId"), "faulty")
@@ -920,14 +920,14 @@ class StrandsExperimentAcceptance(unittest.TestCase):
         self.assertTrue(any(path.read_bytes() == original_evaluator for path in experiment.rglob("evaluator.json")))
         prompt_snapshots = list(experiment.rglob("prompt.py"))
         self.assertTrue(prompt_snapshots)
-        self.assertTrue(all("PHASE18_LATE_PROMPT_EDIT" not in path.read_text(encoding="utf-8") for path in prompt_snapshots))
+        self.assertTrue(all("EXPERIMENT_LATE_PROMPT_EDIT" not in path.read_text(encoding="utf-8") for path in prompt_snapshots))
         tooling_snapshots = list(experiment.rglob("captured_execution.py"))
         self.assertTrue(tooling_snapshots)
-        self.assertTrue(all("PHASE18_LATE_TOOLING_EDIT" not in path.read_text(encoding="utf-8") for path in tooling_snapshots))
+        self.assertTrue(all("EXPERIMENT_LATE_TOOLING_EDIT" not in path.read_text(encoding="utf-8") for path in tooling_snapshots))
         for name in ("development_experiment.py", "strands_evaluators.py", "evaluate_case.py", "agentcore_evaluation.py", "evaluation_telemetry.py", "deterministic_checks.py"):
             snapshots = list(experiment.rglob(name))
             self.assertTrue(snapshots, f"experiment did not snapshot required tooling file {name}")
-            self.assertTrue(all("PHASE18_LATE_DRIVER_EDIT" not in path.read_text(encoding="utf-8") for path in snapshots))
+            self.assertTrue(all("EXPERIMENT_LATE_DRIVER_EDIT" not in path.read_text(encoding="utf-8") for path in snapshots))
 
     def test_second_case_transport_does_not_start_until_first_case_completes(self):
         import captured_execution
@@ -1316,13 +1316,13 @@ class StrandsExperimentAcceptance(unittest.TestCase):
     def test_source_run_selects_authenticated_saved_runtime_snapshot_without_fallback(self):
         source_run = self._source_run("repaired")
         prompt = self.source_workspaces["repaired"] / "prompt.py"
-        prompt.write_text(prompt.read_text(encoding="utf-8") + "\nPHASE18_LATE_WORKSPACE_EDIT\n", encoding="utf-8")
+        prompt.write_text(prompt.read_text(encoding="utf-8") + "\nEXPERIMENT_LATE_WORKSPACE_EDIT\n", encoding="utf-8")
         experiment, clients, _aws = self.run_experiment(candidate="faulty", selected=["experiment.synthetic-denial"], source_run=source_run)
         record = self._read_record(experiment)
         rendered = json.dumps(record)
         self.assertIn(source_run.name, rendered)
-        self.assertIn("PHASE18_REPAIRED_SOURCE_MARKER", json.dumps(clients[0].requests))
-        self.assertNotIn("PHASE18_LATE_WORKSPACE_EDIT", json.dumps(clients[0].requests))
+        self.assertIn("EXPERIMENT_REPAIRED_SOURCE_MARKER", json.dumps(clients[0].requests))
+        self.assertNotIn("EXPERIMENT_LATE_WORKSPACE_EDIT", json.dumps(clients[0].requests))
         self.assertNotIn("fallback", rendered.lower())
 
     def test_source_run_tamper_or_unavailability_is_rejected_before_candidate_inference(self):
@@ -1389,7 +1389,7 @@ class StrandsExperimentAcceptance(unittest.TestCase):
             self.assertTrue(entered.is_set())
             experiment, clients, _aws = self.run_experiment(candidate="faulty", selected=["experiment.synthetic-denial"], source_run=active_run)
             self.assertTrue(experiment.is_dir())
-            self.assertIn("PHASE18_REPAIRED_SOURCE_MARKER", json.dumps(clients[0].requests))
+            self.assertIn("EXPERIMENT_REPAIRED_SOURCE_MARKER", json.dumps(clients[0].requests))
         finally:
             release.set()
             if process.is_alive():
@@ -1412,7 +1412,7 @@ class StrandsExperimentAcceptance(unittest.TestCase):
             if name.endswith("pyproject.toml"):
                 raw = raw.replace(b'requires-python = ">=3.13,<3.14"', b'requires-python = ">=3.12,<3.13"')
             else:
-                raw += b"\n# PHASE18_INCOMPATIBLE_LOCK\n"
+                raw += b"\n# EXPERIMENT_INCOMPATIBLE_LOCK\n"
             path.write_bytes(raw)
             dependency_files[name] = raw
         dep_digest = captured_execution._named_digest(dependency_files)
@@ -1986,8 +1986,8 @@ class StrandsExperimentAcceptance(unittest.TestCase):
         shutil.copytree(AGENT, accepted, ignore=shutil.ignore_patterns("__pycache__"))
         adapter = accepted / "strands_evaluators.py"
         adapter_text = adapter.read_text(encoding="utf-8")
-        marker = "PHASE18_PRELAUNCH_ACCEPTED_ADAPTER"
-        late_marker = "PHASE18_POSTSTART_LATE_ADAPTER"
+        marker = "EXPERIMENT_PRELAUNCH_ACCEPTED_ADAPTER"
+        late_marker = "EXPERIMENT_POSTSTART_LATE_ADAPTER"
         needle = '        "traceId": identity.get("traceId"),\n'
         self.assertIn(needle, adapter_text)
         adapter.write_text(
@@ -2168,7 +2168,7 @@ class StrandsExperimentAcceptance(unittest.TestCase):
                         changed["cases"][0]["executionId"] = changed["cases"][1]["executionId"]
                         path.write_text(json.dumps(changed), encoding="utf-8")
                     else:
-                        path.write_bytes(original + b"\nPHASE18_TAMPERED_SAVED_INPUT\n")
+                        path.write_bytes(original + b"\nEXPERIMENT_TAMPERED_SAVED_INPUT\n")
                     with patch.object(boto3, "Session", side_effect=AssertionError("offline inspect only")):
                         show_code, shown = self.invoke(module, "show", "--experiment", candidate)
                     self.assertEqual(show_code, 0, shown)
@@ -2262,7 +2262,7 @@ class StrandsExperimentAcceptance(unittest.TestCase):
         shutil.copytree(AGENT, alternate, ignore=shutil.ignore_patterns("__pycache__"))
         adapter = alternate / "strands_evaluators.py"
         adapter.write_text(
-            adapter.read_text(encoding="utf-8") + "\n# PHASE18_SELF_VALID_ALTERNATE_TOOLING\n",
+            adapter.read_text(encoding="utf-8") + "\n# EXPERIMENT_SELF_VALID_ALTERNATE_TOOLING\n",
             encoding="utf-8",
         )
         model_session, _clients = self._clients("repaired")

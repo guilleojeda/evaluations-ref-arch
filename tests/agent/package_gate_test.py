@@ -179,7 +179,7 @@ class NativePackageExperiment(unittest.TestCase):
             self.assertTrue(client.requests)
             system = client.requests[0]["system"]
             self.assertEqual(manifest["promptSha256"], hashlib.sha256(system[0]["text"].encode()).hexdigest())
-            self.assertNotIn("PHASE18_REPAIRED_SOURCE_MARKER", json.dumps(system))
+            self.assertNotIn("EXPERIMENT_REPAIRED_SOURCE_MARKER", json.dumps(system))
             execution = Path(result) / "executions" / row["executionId"] / "execution.json"
             self.assertEqual(manifest["promptSha256"], json.loads(execution.read_bytes())["identity"]["promptSha256"])
         # Exact core/dependency origins and runtime-versus-driver isolation
